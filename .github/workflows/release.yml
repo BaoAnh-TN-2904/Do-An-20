@@ -62,9 +62,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare .env for Android BuildConfig
+      - name: Prepare .env and CI gradle.properties
         shell: bash
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
       - name: Build signed APK (Release if keystore secrets set, else Debug APK)
         id: build_apk
