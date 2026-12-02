@@ -1,0 +1,108 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Tag phiên bản release (vd: v2.0.0)"
+        required: true
+        default: "v2.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  test-backend:
+    name: Run Node.js Backend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install dependencies & run tests
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+  release-apk:
+    name: Build APK and Publish GitHub Release
+    needs: test-backend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare .env for Android BuildConfig
+        shell: bash
+        run: cp .env.example .env
+
+      - name: Build signed APK (Release if keystore secrets set, else Debug APK)
+        id: build_apk
+        env:
+          SERVER_BASE_URL: ${{ secrets.SERVER_BASE_URL }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          mkdir -p dist
+          TAG="${{ steps.meta.outputs.tag }}"
+
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+            export KEYSTORE_PATH="release.jks"
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "dist/gon-phong-${TAG}-release.apk"
+            echo "apk_type=release" >> "$GITHUB_OUTPUT"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/gon-phong-${TAG}.apk"
+            echo "apk_type=debug-signed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Gọn Phòng ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            Bản cài đặt Android **Gọn Phòng (Do-An-20)** (${{ steps.build_apk.outputs.apk_type }}).
+
+            ### Hướng dẫn nhanh
+            1. Tải file `.apk` bên dưới về điện thoại Android và cài đặt.
+            2. Khởi chạy backend Node.js (`cd server && npm start`).
+            3. Tại màn hình **Đăng nhập**, bấm **"Cấu hình địa chỉ Server"** để nhập URL server (IP LAN, `http://10.0.2.2:3000` cho Emulator, hoặc link `https://...trycloudflare.com`).
+          files: dist/*.apk

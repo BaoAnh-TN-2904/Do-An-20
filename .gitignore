@@ -28,6 +28,10 @@ local.properties
 *.jks
 *.keystore
 *.p12
+keystore.properties
+
+# Temporary excluded sub-project
+DACS/
 
 # Proguard / External native build
 proguard/

@@ -21,10 +21,20 @@ fun loadDotEnv(file: File): Map<String, String> {
 }
 
 val dotEnv = loadDotEnv(rootProject.file(".env"))
-val serverBaseUrl = (dotEnv["SERVER_BASE_URL"] ?: "http://10.0.2.2:3000").trimEnd('/')
-val mqttHost = dotEnv["MQTT_HOST"] ?: "broker.hivemq.com"
-val mqttPort = (dotEnv["MQTT_PORT"] ?: "1883").toIntOrNull() ?: 1883
-val mqttTopicPrefix = dotEnv["MQTT_TOPIC_PREFIX"] ?: "doan20/"
+val serverBaseUrl = (System.getenv("SERVER_BASE_URL") ?: dotEnv["SERVER_BASE_URL"] ?: "http://10.0.2.2:3000").trimEnd('/')
+val mqttHost = System.getenv("MQTT_HOST") ?: dotEnv["MQTT_HOST"] ?: "broker.hivemq.com"
+val mqttPort = (System.getenv("MQTT_PORT") ?: dotEnv["MQTT_PORT"] ?: "1883").toIntOrNull() ?: 1883
+val mqttTopicPrefix = System.getenv("MQTT_TOPIC_PREFIX") ?: dotEnv["MQTT_TOPIC_PREFIX"] ?: "doan20/"
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+    }
+}
+val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile") ?: ""
+val releaseKeystoreFile = if (releaseKeystorePath.isNotBlank()) rootProject.file(releaseKeystorePath) else null
+val hasReleaseSigning = releaseKeystoreFile != null && releaseKeystoreFile.exists()
 
 android {
     namespace = "com.example.doan20"
@@ -43,9 +53,23 @@ android {
         buildConfigField("String", "MQTT_TOPIC_PREFIX", "\"$mqttTopicPrefix\"")
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword") ?: ""
+                keyAlias = System.getenv("KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias") ?: ""
+                keyPassword = System.getenv("KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
