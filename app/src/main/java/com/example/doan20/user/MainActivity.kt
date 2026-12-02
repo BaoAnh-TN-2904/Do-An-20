@@ -10,39 +10,62 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import com.example.doan20.R
+import com.example.doan20.admin.AdminDashboardActivity
 import com.example.doan20.auth.LoginActivity
 import com.example.doan20.databinding.ActivityMainBinding
 import com.example.doan20.model.DeviceModel
+import com.example.doan20.model.RoomModel
 import com.example.doan20.model.UserModel
+import com.example.doan20.network.ApiClient
+import com.example.doan20.network.RealtimeClient
+import com.example.doan20.network.SessionManager
 import com.example.doan20.utils.MqttManager
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private val db = FirebaseFirestore.getInstance()
-    private val auth = FirebaseAuth.getInstance()
 
     var currentUser: UserModel? = null
+    var currentRoom: RoomModel? = null
     val deviceList = mutableListOf<DeviceModel>()
 
     var filterStatus: String? = null   // null, "active", "broken"
     var filterCategory: String? = null // null hoặc tên hiển thị
 
-    private var userListener: ListenerRegistration? = null
-    private var devicesListener: ListenerRegistration? = null
     private var currentTabIndex = 0
     private var activeMqttTargetId: String = ""
 
     private var homeFragment = HomeFragment()
     private var itemsFragment = ItemsFragment()
     private var statisticsFragment = StatisticsFragment()
+    private var aiChatFragment = AiChatFragment()
     private var profileFragment = ProfileFragment()
+
+    private val realtimeListener: (String, JSONObject) -> Unit = { eventType, _ ->
+        when (eventType) {
+            "devices_changed", "rooms_changed", "users_changed" -> {
+                refreshUserAndDevices()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val cached = SessionManager.getCurrentUser(this)
+        if (!SessionManager.isLoggedIn(this) || cached == null) {
+            logout()
+            return
+        }
+        if (cached.isAdmin()) {
+            startActivity(Intent(this, AdminDashboardActivity::class.java))
+            finish()
+            return
+        }
+
+        currentUser = cached
+
         enableEdgeToEdge()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -50,7 +73,15 @@ class MainActivity : AppCompatActivity() {
         setupWindowInsets()
         setupTabs(savedInstanceState)
         setupBackHandler()
-        loadCurrentUserAndDevices()
+
+        RealtimeClient.addListener(realtimeListener)
+        RealtimeClient.connect(this)
+        refreshUserAndDevices()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUserAndDevices()
     }
 
     private fun setupWindowInsets() {
@@ -65,7 +96,8 @@ class MainActivity : AppCompatActivity() {
     private fun setupTabs(savedInstanceState: Bundle?) {
         if (savedInstanceState == null) {
             supportFragmentManager.beginTransaction()
-                .add(R.id.fragmentContainer, profileFragment, "tab_3").hide(profileFragment)
+                .add(R.id.fragmentContainer, profileFragment, "tab_4").hide(profileFragment)
+                .add(R.id.fragmentContainer, aiChatFragment, "tab_3").hide(aiChatFragment)
                 .add(R.id.fragmentContainer, statisticsFragment, "tab_2").hide(statisticsFragment)
                 .add(R.id.fragmentContainer, itemsFragment, "tab_1").hide(itemsFragment)
                 .add(R.id.fragmentContainer, homeFragment, "tab_0")
@@ -74,7 +106,8 @@ class MainActivity : AppCompatActivity() {
             homeFragment = (supportFragmentManager.findFragmentByTag("tab_0") as? HomeFragment) ?: HomeFragment()
             itemsFragment = (supportFragmentManager.findFragmentByTag("tab_1") as? ItemsFragment) ?: ItemsFragment()
             statisticsFragment = (supportFragmentManager.findFragmentByTag("tab_2") as? StatisticsFragment) ?: StatisticsFragment()
-            profileFragment = (supportFragmentManager.findFragmentByTag("tab_3") as? ProfileFragment) ?: ProfileFragment()
+            aiChatFragment = (supportFragmentManager.findFragmentByTag("tab_3") as? AiChatFragment) ?: AiChatFragment()
+            profileFragment = (supportFragmentManager.findFragmentByTag("tab_4") as? ProfileFragment) ?: ProfileFragment()
         }
 
         binding.bottomNavigation.setOnItemSelectedListener { item ->
@@ -82,7 +115,8 @@ class MainActivity : AppCompatActivity() {
                 R.id.nav_home -> 0
                 R.id.nav_items -> 1
                 R.id.nav_statistics -> 2
-                R.id.nav_profile -> 3
+                R.id.nav_ai -> 3
+                R.id.nav_profile -> 4
                 else -> 0
             }
             if (index != currentTabIndex) {
@@ -93,10 +127,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun switchTab(index: Int, updateBottomNav: Boolean = true) {
-        if (index !in 0..3) return
+        if (index !in 0..4) return
         currentTabIndex = index
 
-        val fragments = listOf(homeFragment, itemsFragment, statisticsFragment, profileFragment)
+        val fragments = listOf(homeFragment, itemsFragment, statisticsFragment, aiChatFragment, profileFragment)
         val transaction = supportFragmentManager.beginTransaction()
         fragments.forEachIndexed { i, fragment ->
             if (i == index) transaction.show(fragment) else transaction.hide(fragment)
@@ -108,7 +142,8 @@ class MainActivity : AppCompatActivity() {
                 0 -> R.id.nav_home
                 1 -> R.id.nav_items
                 2 -> R.id.nav_statistics
-                3 -> R.id.nav_profile
+                3 -> R.id.nav_ai
+                4 -> R.id.nav_profile
                 else -> R.id.nav_home
             }
             if (binding.bottomNavigation.selectedItemId != menuId) {
@@ -131,60 +166,66 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun loadCurrentUserAndDevices() {
-        val fbUser = auth.currentUser
-        if (fbUser == null) {
+    fun refreshUserAndDevices() {
+        if (!SessionManager.isLoggedIn(this)) {
             logout()
             return
         }
-        val uid = fbUser.uid
-        val email = fbUser.email.orEmpty()
 
-        // Lắng nghe thông tin user từ users/{uid}
-        userListener = db.collection("users").document(uid)
-            .addSnapshotListener { doc, _ ->
-                if (doc != null && doc.exists()) {
-                    val esp32Id = MqttManager.normalizeEsp32Id(doc.getString("esp32Id"))
-                    currentUser = UserModel(
-                        uid = uid,
-                        fullName = doc.getString("fullName")
-                            ?: doc.getString("name")
-                            ?: email.substringBefore("@"),
-                        email = doc.getString("email") ?: email,
-                        role = doc.getString("role") ?: "user",
-                        roomName = doc.getString("roomName")?.ifBlank { "Phòng cá nhân" } ?: "Phòng cá nhân",
-                        userCode = doc.getString("userCode") ?: "",
-                        esp32Id = esp32Id,
-                        createdAt = doc.get("createdAt")
-                    )
-                } else {
-                    currentUser = UserModel(
-                        uid = uid,
-                        fullName = email.substringBefore("@"),
-                        email = email
-                    )
+        ApiClient.getMe(
+            context = this,
+            onSuccess = { user, room ->
+                if (isFinishing || isDestroyed) return@getMe
+                if (user.isAdmin()) {
+                    startActivity(Intent(this, AdminDashboardActivity::class.java))
+                    finish()
+                    return@getMe
                 }
-                updateMqttSubscription(uid, MqttManager.resolveTargetId(currentUser?.esp32Id, uid))
+                currentUser = user
+                currentRoom = room
+                updateMqttSubscription(
+                    uid = user.uid,
+                    targetId = MqttManager.resolveTargetId(user.esp32Id, user.uid)
+                )
                 notifyAllTabsUpdated()
-            }
-
-        // Lắng nghe thiết bị của user từ collection "devices"
-        devicesListener = db.collection("devices")
-            .whereEqualTo("userId", uid)
-            .addSnapshotListener { snapshot, error ->
-                if (error != null) {
-                    Toast.makeText(this, "Lỗi tải thiết bị: ${error.localizedMessage}", Toast.LENGTH_SHORT).show()
-                    return@addSnapshotListener
+            },
+            onError = { err ->
+                if (err.statusCode == 401) {
+                    logout()
                 }
+            }
+        )
+
+        ApiClient.getDevices(
+            context = this,
+            onSuccess = { devices ->
+                if (isFinishing || isDestroyed) return@getDevices
                 deviceList.clear()
-                snapshot?.documents?.forEach { doc ->
-                    deviceList.add(DeviceModel.fromFirestore(doc))
-                }
+                deviceList.addAll(devices)
                 notifyAllTabsUpdated()
+            },
+            onError = { err ->
+                if (err.statusCode == 401) {
+                    logout()
+                }
             }
+        )
+    }
 
-        // Kết nối MQTT cho điều khiển ESP32
-        updateMqttSubscription(uid, MqttManager.resolveTargetId(currentUser?.esp32Id, uid))
+    fun joinRoomByCode(roomCode: String, onDone: () -> Unit, onFail: (String) -> Unit) {
+        ApiClient.joinRoomByCode(
+            context = this,
+            roomCode = roomCode,
+            onSuccess = { user, room ->
+                currentUser = user
+                currentRoom = room
+                refreshUserAndDevices()
+                onDone()
+            },
+            onError = { err ->
+                onFail(err.message)
+            }
+        )
     }
 
     private fun updateMqttSubscription(uid: String, targetId: String) {
@@ -207,13 +248,13 @@ class MainActivity : AppCompatActivity() {
                     if (target != null && target.isOn != isOn) {
                         target.isOn = isOn
                         notifyAllTabsUpdated()
-                        db.collection("devices").document(deviceId).update("isOn", isOn)
+                        ApiClient.toggleDevice(this, deviceId, isOn, onSuccess = {}, onError = {})
                     }
                 }
             }
         }
 
-        // Lắng nghe ACK từ ESP32 (kể cả khi ESP32 vừa online trở lại sau khi thêm thiết bị)
+        // Lắng nghe ACK từ ESP32 (giữ nguyên IoT)
         MqttManager.subscribe(MqttManager.ackWildcardTopic(targetId)) { topic, payload ->
             val ack = MqttManager.parseProvisionAck(payload) ?: return@subscribe
             if (ack.status.equals("REMOVED", ignoreCase = true)) return@subscribe
@@ -230,13 +271,7 @@ class MainActivity : AppCompatActivity() {
                         target.provisionMessage = newMsg
                         notifyAllTabsUpdated()
                     }
-                    db.collection("devices").document(deviceId).update(
-                        mapOf(
-                            "provisionStatus" to newStatus,
-                            "provisionMessage" to newMsg
-                        )
-                    )
-                    // Xóa retained /provision và /ack sau khi đã ghi nhận kết quả
+                    ApiClient.updateDeviceProvision(this, deviceId, newStatus, newMsg)
                     MqttManager.publish(MqttManager.provisionTopic(targetId, deviceId), "", retain = true)
                     MqttManager.publish(MqttManager.ackTopic(targetId, deviceId), "", retain = true)
 
@@ -254,11 +289,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun toggleDeviceSwitch(device: DeviceModel, isOn: Boolean) {
-        val uid = auth.currentUser?.uid ?: return
+        val uid = currentUser?.uid ?: return
         device.isOn = isOn
         notifyAllTabsUpdated()
 
-        db.collection("devices").document(device.id).update("isOn", isOn)
+        ApiClient.toggleDevice(
+            context = this,
+            deviceId = device.id,
+            isOn = isOn,
+            onSuccess = {},
+            onError = { err ->
+                device.isOn = !isOn
+                notifyAllTabsUpdated()
+                Toast.makeText(this, err.message, Toast.LENGTH_SHORT).show()
+            }
+        )
 
         val targetId = MqttManager.resolveTargetId(currentUser?.esp32Id, uid)
         val payload = MqttManager.buildSwitchPayload(device.id, isOn, device.gpioPin.toInt())
@@ -267,13 +312,29 @@ class MainActivity : AppCompatActivity() {
 
     fun toggleDeviceStatus(device: DeviceModel) {
         val nextStatus = if (device.isBroken()) "active" else "broken"
+        val prevStatus = device.status
         device.status = nextStatus
         notifyAllTabsUpdated()
-        db.collection("devices").document(device.id).update("status", nextStatus)
+
+        ApiClient.updateDeviceStatus(
+            context = this,
+            deviceId = device.id,
+            status = nextStatus,
+            onSuccess = {
+                if (device.isRoomAsset() && nextStatus == "broken") {
+                    Toast.makeText(this, "Đã báo hỏng tài sản phòng tới Chủ nhà", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onError = { err ->
+                device.status = prevStatus
+                notifyAllTabsUpdated()
+                Toast.makeText(this, err.message, Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     fun notifyAllTabsUpdated() {
-        val tabs: List<Fragment> = listOf(homeFragment, itemsFragment, statisticsFragment, profileFragment)
+        val tabs: List<Fragment> = listOf(homeFragment, itemsFragment, statisticsFragment, aiChatFragment, profileFragment)
         tabs.forEach { fragment ->
             if (fragment.isAdded && fragment is DataRefreshable) {
                 fragment.refreshUI()
@@ -282,7 +343,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun logout() {
-        auth.signOut()
+        RealtimeClient.removeListener(realtimeListener)
+        RealtimeClient.disconnect()
+        SessionManager.clear(this)
         MqttManager.disconnect()
         val intent = Intent(this, LoginActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -293,8 +356,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        userListener?.remove()
-        devicesListener?.remove()
+        RealtimeClient.removeListener(realtimeListener)
+        if (isFinishing) {
+            RealtimeClient.disconnect()
+        }
     }
 
     interface DataRefreshable {

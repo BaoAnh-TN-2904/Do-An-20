@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.doan20.databinding.FragmentHomeBinding
@@ -61,11 +62,35 @@ class HomeFragment : Fragment(), MainActivity.DataRefreshable {
 
     private fun setupListeners() {
         binding.btnUserAvatar.setOnClickListener {
-            (activity as? MainActivity)?.switchTab(3)
+            (activity as? MainActivity)?.switchTab(4)
         }
 
         binding.btnNotification.setOnClickListener {
             NotificationsBottomSheet().show(childFragmentManager, NotificationsBottomSheet.TAG)
+        }
+
+        binding.btnJoinRoom.setOnClickListener {
+            val main = activity as? MainActivity ?: return@setOnClickListener
+            val code = binding.etJoinRoomCode.text?.toString()?.trim().orEmpty()
+            if (code.isBlank()) {
+                Toast.makeText(requireContext(), "Vui lòng nhập mã phòng", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            binding.btnJoinRoom.isEnabled = false
+            main.joinRoomByCode(
+                roomCode = code,
+                onDone = {
+                    if (_binding == null) return@joinRoomByCode
+                    binding.btnJoinRoom.isEnabled = true
+                    binding.etJoinRoomCode.text?.clear()
+                    Toast.makeText(requireContext(), "Đã tham gia phòng thành công!", Toast.LENGTH_SHORT).show()
+                },
+                onFail = { msg ->
+                    if (_binding == null) return@joinRoomByCode
+                    binding.btnJoinRoom.isEnabled = true
+                    Toast.makeText(requireContext(), msg, Toast.LENGTH_LONG).show()
+                }
+            )
         }
 
         binding.cardStatTotal.setOnClickListener {
@@ -95,6 +120,8 @@ class HomeFragment : Fragment(), MainActivity.DataRefreshable {
             val intent = Intent(requireContext(), AddItemActivity::class.java).apply {
                 putExtra("USER_ID", main.currentUser?.uid.orEmpty())
                 putExtra("ESP32_ID", main.currentUser?.esp32Id.orEmpty())
+                putExtra("ROOM_ID", main.currentUser?.roomId.orEmpty())
+                putExtra("OWNER_TYPE", "personal")
             }
             startActivity(intent)
         }
@@ -109,6 +136,15 @@ class HomeFragment : Fragment(), MainActivity.DataRefreshable {
         val name = user?.fullName.orEmpty()
         binding.tvGreetingTitle.text = if (name.isNotBlank()) "Chào $name!" else "Xin chào!"
         binding.tvHomeAvatarInitials.text = user?.getInitials() ?: "ND"
+
+        if (user != null && user.hasRoom()) {
+            binding.cardPendingRoom.visibility = View.GONE
+            val espSuffix = if (user.esp32Id.isNotBlank()) " · ESP32: ${user.esp32Id}" else ""
+            binding.tvGreetingSubtitle.text = "${user.roomName}$espSuffix"
+        } else {
+            binding.cardPendingRoom.visibility = View.VISIBLE
+            binding.tvGreetingSubtitle.text = "Chưa được xếp phòng · Hãy nhập mã phòng hoặc chờ chủ nhà"
+        }
 
         val total = items.size
         val active = items.count { !it.isBroken() }

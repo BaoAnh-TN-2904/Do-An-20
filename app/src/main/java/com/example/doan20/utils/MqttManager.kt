@@ -1,6 +1,7 @@
 package com.example.doan20.utils
 
 import android.util.Log
+import com.example.doan20.BuildConfig
 import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.MqttClientState
 import com.hivemq.client.mqtt.MqttGlobalPublishFilter
@@ -16,8 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 object MqttManager {
     private const val TAG = "MqttManager"
-    const val DEFAULT_HOST = "broker.hivemq.com"
-    const val DEFAULT_PORT = 1883
+    val DEFAULT_HOST: String get() = BuildConfig.MQTT_HOST
+    val DEFAULT_PORT: Int get() = BuildConfig.MQTT_PORT
 
     private var client: Mqtt3AsyncClient? = null
     private var activeClientPrefix: String? = null

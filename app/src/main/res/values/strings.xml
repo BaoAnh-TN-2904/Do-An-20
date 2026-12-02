@@ -5,6 +5,7 @@
     <string name="nav_home">Trang chủ</string>
     <string name="nav_items">Vật dụng</string>
     <string name="nav_statistics">Thống kê</string>
+    <string name="nav_ai">Trợ lý AI</string>
     <string name="nav_profile">Cá nhân</string>
     <string name="nav_admin">Quản trị</string>
 

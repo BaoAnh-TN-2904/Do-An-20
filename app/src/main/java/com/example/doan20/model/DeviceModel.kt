@@ -1,12 +1,14 @@
 package com.example.doan20.model
 
 import com.example.doan20.utils.UiHelper
-import com.google.firebase.firestore.DocumentSnapshot
+import org.json.JSONObject
 
 data class DeviceModel(
     var id: String = "",
     val devicedId: String = "",
+    val roomId: String = "",
     val userId: String = "",
+    val ownerType: String = "personal", // "room" (Tài sản chung của phòng) | "personal" (Đồ cá nhân)
     val name: String = "",
     val category: String = "other",
     val gpioPin: Long = 0L,
@@ -20,6 +22,10 @@ data class DeviceModel(
     var provisionStatus: String = "NONE", // "NONE", "PENDING", "READY", "FAILED"
     var provisionMessage: String = ""
 ) {
+    fun isRoomAsset(): Boolean = ownerType.trim().equals("room", ignoreCase = true)
+
+    fun isPersonal(): Boolean = !isRoomAsset()
+
     fun isProvisionFailed(): Boolean {
         return provisionStatus.equals("FAILED", ignoreCase = true)
     }
@@ -52,6 +58,10 @@ data class DeviceModel(
         }
     }
 
+    fun getOwnerTypeDisplay(): String {
+        return if (isRoomAsset()) "Tài sản phòng" else "Đồ cá nhân"
+    }
+
     fun getPriceLong(): Long {
         return purchasePrice.replace("[^0-9]".toRegex(), "").toLongOrNull() ?: 0L
     }
@@ -65,31 +75,30 @@ data class DeviceModel(
         return UiHelper.parseDateToDisplay(purchaseDate) ?: "Chưa cập nhật"
     }
 
-    /**
-     * Chuyển về các trường lưu lên collection "devices" của Firestore (giữ nguyên trạng thái isOn)
-     */
-    fun toFirestoreMap(): HashMap<String, Any> {
-        return hashMapOf(
-            "id" to id,
-            "category" to toFirestoreCategory(category),
-            "createdAt" to createdAt.ifBlank { System.currentTimeMillis().toString() },
-            "devicedId" to devicedId.ifBlank { id },
-            "gpioPin" to gpioPin,
-            "imageBase64" to imageBase64,
-            "isOn" to isOn,
-            "name" to name,
-            "note" to note,
-            "purchaseDate" to purchaseDate,
-            "purchasePrice" to purchasePrice,
-            "status" to status,
-            "userId" to userId,
-            "provisionStatus" to provisionStatus,
-            "provisionMessage" to provisionMessage
-        )
+    fun toJson(): JSONObject {
+        return JSONObject().apply {
+            if (id.isNotBlank()) put("id", id)
+            put("devicedId", devicedId.ifBlank { id })
+            put("roomId", roomId)
+            put("userId", userId)
+            put("ownerType", if (isRoomAsset()) "room" else "personal")
+            put("name", name)
+            put("category", toApiCategory(category))
+            put("gpioPin", gpioPin)
+            put("imageBase64", imageBase64)
+            put("note", note)
+            put("purchaseDate", purchaseDate)
+            put("purchasePrice", purchasePrice)
+            put("status", status)
+            put("isOn", isOn)
+            put("provisionStatus", provisionStatus)
+            put("provisionMessage", provisionMessage)
+            put("createdAt", createdAt.ifBlank { System.currentTimeMillis().toString() })
+        }
     }
 
     companion object {
-        fun toFirestoreCategory(displayOrKey: String): String {
+        fun toApiCategory(displayOrKey: String): String {
             return when (displayOrKey.trim().lowercase()) {
                 "điện tử", "electronics", "electronic" -> "electronics"
                 "nội thất", "furniture" -> "furniture"
@@ -99,54 +108,29 @@ data class DeviceModel(
             }
         }
 
-        fun fromFirestore(doc: DocumentSnapshot): DeviceModel {
-            val priceStr = when (val raw = doc.get("purchasePrice") ?: doc.get("price")) {
-                is Number -> raw.toLong().toString()
-                is String -> raw.replace("[^0-9]".toRegex(), "").ifBlank { "0" }
-                else -> "0"
-            }
-
-            val dateStr = when (val raw = doc.get("purchaseDate") ?: doc.get("buyDate")) {
-                is Number -> raw.toLong().let { if (it > 0L) it.toString() else "" }
-                is com.google.firebase.Timestamp -> raw.toDate().time.toString()
-                is String -> {
-                    val trimmed = raw.trim()
-                    if (trimmed.all { it.isDigit() }) trimmed
-                    else UiHelper.parseDisplayDateToMillis(trimmed).let { if (it > 0L) it.toString() else "" }
-                }
-                else -> ""
-            }
-
-            val createdAtStr = when (val raw = doc.get("createdAt")) {
-                is Number -> raw.toLong().toString()
-                is String -> raw
-                else -> ""
-            }
-
-            val rawImage = doc.getString("imageBase64")?.takeIf { it.isNotBlank() }
-                ?: doc.getString("imageUrl")?.takeIf { it.isNotBlank() }
-                ?: ""
+        fun fromJson(obj: JSONObject): DeviceModel {
+            val id = obj.optString("id", "")
+            val rawImage = obj.optString("imageBase64", "")
             val cleanImage = if (rawImage.trim().startsWith("http", ignoreCase = true)) "" else rawImage
 
-            val isOnVal = doc.getBoolean("isOn")
-                ?: (doc.getString("state")?.equals("ON", ignoreCase = true) == true)
-
             return DeviceModel(
-                id = doc.id,
-                devicedId = doc.getString("devicedId") ?: doc.getString("deviceId") ?: doc.id,
-                userId = doc.getString("userId") ?: "",
-                name = doc.getString("name") ?: "",
-                category = doc.getString("category") ?: "other",
-                gpioPin = doc.getLong("gpioPin") ?: 0L,
+                id = id,
+                devicedId = obj.optString("devicedId", id).ifBlank { id },
+                roomId = obj.optString("roomId", ""),
+                userId = obj.optString("userId", ""),
+                ownerType = obj.optString("ownerType", "personal").ifBlank { "personal" },
+                name = obj.optString("name", ""),
+                category = obj.optString("category", "other"),
+                gpioPin = obj.optLong("gpioPin", 0L),
                 imageBase64 = cleanImage,
-                note = doc.getString("note") ?: doc.getString("notes") ?: "",
-                purchaseDate = dateStr,
-                purchasePrice = priceStr,
-                status = doc.getString("status") ?: "active",
-                createdAt = createdAtStr,
-                isOn = isOnVal,
-                provisionStatus = doc.getString("provisionStatus") ?: "NONE",
-                provisionMessage = doc.getString("provisionMessage") ?: ""
+                note = obj.optString("note", ""),
+                purchaseDate = obj.optString("purchaseDate", ""),
+                purchasePrice = obj.optString("purchasePrice", "0"),
+                status = obj.optString("status", "active"),
+                createdAt = obj.optString("createdAt", ""),
+                isOn = obj.optBoolean("isOn", false),
+                provisionStatus = obj.optString("provisionStatus", "NONE"),
+                provisionMessage = obj.optString("provisionMessage", "")
             )
         }
     }

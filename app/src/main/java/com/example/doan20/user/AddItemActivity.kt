@@ -1,8 +1,10 @@
 package com.example.doan20.user
 
 import android.Manifest
+import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.Dialog
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -33,12 +35,12 @@ import androidx.core.content.FileProvider
 import com.example.doan20.R
 import com.example.doan20.databinding.ActivityAddItemBinding
 import com.example.doan20.model.DeviceModel
+import com.example.doan20.network.ApiClient
+import com.example.doan20.network.SessionManager
 import com.example.doan20.utils.MqttManager
 import com.example.doan20.utils.UiHelper
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Calendar
@@ -47,13 +49,14 @@ import java.util.UUID
 class AddItemActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAddItemBinding
-    private val db = FirebaseFirestore.getInstance()
 
     private val categories = listOf("Nội thất", "Điện tử", "Đồ dùng cá nhân", "Khác")
     private val statuses = listOf("Hoạt động", "Hỏng")
 
     private var editingDeviceId: String? = null
     private var targetUserId: String = ""
+    private var targetRoomId: String = ""
+    private var targetOwnerType: String = "personal"
     private var targetEsp32Id: String = ""
     private var editingDevice: DeviceModel? = null
 
@@ -97,17 +100,17 @@ class AddItemActivity : AppCompatActivity() {
         setContentView(binding.root)
         UiHelper.applySystemBarPadding(binding.root)
 
+        val sessionUser = SessionManager.getCurrentUser(this)
         editingDeviceId = intent.getStringExtra("DEVICE_ID")?.takeIf { it.isNotBlank() }
         targetUserId = intent.getStringExtra("USER_ID").orEmpty()
-            .ifBlank { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
-        targetEsp32Id = MqttManager.normalizeEsp32Id(intent.getStringExtra("ESP32_ID"))
-
-        if (targetEsp32Id.isBlank() && targetUserId.isNotBlank()) {
-            db.collection("users").document(targetUserId).get()
-                .addOnSuccessListener { doc ->
-                    targetEsp32Id = MqttManager.normalizeEsp32Id(doc.getString("esp32Id"))
-                }
-        }
+            .ifBlank { sessionUser?.uid.orEmpty() }
+        targetRoomId = intent.getStringExtra("ROOM_ID").orEmpty()
+            .ifBlank { sessionUser?.roomId.orEmpty() }
+        targetOwnerType = intent.getStringExtra("OWNER_TYPE").orEmpty()
+            .ifBlank { if (sessionUser?.isAdmin() == true) "room" else "personal" }
+        targetEsp32Id = MqttManager.normalizeEsp32Id(
+            intent.getStringExtra("ESP32_ID").orEmpty().ifBlank { sessionUser?.esp32Id.orEmpty() }
+        )
 
         savedInstanceState?.getString("pendingCameraUri")?.let {
             pendingCameraUri = Uri.parse(it)
@@ -119,21 +122,27 @@ class AddItemActivity : AppCompatActivity() {
         setupImageSelector()
         setupListeners()
 
-        // Nếu là chế độ Sửa thì tải dữ liệu thiết bị từ Firestore
+        if (editingDeviceId == null) {
+            applyPrefillExtras()
+        }
+
         editingDeviceId?.let { id ->
             binding.btnSaveItem.isEnabled = false
-            db.collection("devices").document(id).get()
-                .addOnSuccessListener { doc ->
+            ApiClient.getDevice(
+                context = this,
+                deviceId = id,
+                onSuccess = { device ->
                     binding.btnSaveItem.isEnabled = true
-                    if (doc.exists()) {
-                        val device = DeviceModel.fromFirestore(doc)
-                        editingDevice = device
-                        populateForEdit(device)
-                    }
-                }
-                .addOnFailureListener {
+                    editingDevice = device
+                    targetRoomId = device.roomId.ifBlank { targetRoomId }
+                    targetOwnerType = device.ownerType
+                    populateForEdit(device)
+                },
+                onError = { err ->
                     binding.btnSaveItem.isEnabled = true
+                    Toast.makeText(this, err.message, Toast.LENGTH_SHORT).show()
                 }
+            )
         }
     }
 
@@ -150,19 +159,52 @@ class AddItemActivity : AppCompatActivity() {
         }
 
         binding.actCategory.setOnItemClickListener { _, _, position, _ ->
-            val selected = categories[position]
-            if (selected.equals("Điện tử", ignoreCase = true)) {
-                binding.layoutConditionalGpio.visibility = View.VISIBLE
-            } else {
-                binding.layoutConditionalGpio.visibility = View.GONE
-                binding.etPinNumber.text?.clear()
-            }
+            toggleGpioVisibility(categories[position])
         }
 
         val statusAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, statuses)
         binding.actStatus.setAdapter(statusAdapter)
         if (editingDeviceId == null) {
             binding.actStatus.setText(statuses[0], false)
+        }
+    }
+
+    private fun toggleGpioVisibility(categoryDisplay: String) {
+        if (categoryDisplay.equals("Điện tử", ignoreCase = true)) {
+            binding.layoutConditionalGpio.visibility = View.VISIBLE
+        } else {
+            binding.layoutConditionalGpio.visibility = View.GONE
+            binding.etPinNumber.text?.clear()
+        }
+    }
+
+    private fun applyPrefillExtras() {
+        val prefillName = intent.getStringExtra("PREFILL_NAME")?.trim().orEmpty()
+        if (prefillName.isNotBlank()) {
+            binding.etItemName.setText(prefillName)
+        }
+        val prefillCategory = intent.getStringExtra("PREFILL_CATEGORY")?.trim().orEmpty()
+        if (prefillCategory.isNotBlank()) {
+            val matched = categories.find { it.equals(prefillCategory, ignoreCase = true) } ?: categories[0]
+            binding.actCategory.setText(matched, false)
+            toggleGpioVisibility(matched)
+        }
+        val prefillPrice = intent.getStringExtra("PREFILL_PRICE")?.replace("[^0-9]".toRegex(), "")?.toLongOrNull() ?: 0L
+        if (prefillPrice > 0L) {
+            binding.etPrice.setText(prefillPrice.toString())
+        }
+        val prefillGpio = intent.getLongExtra("PREFILL_GPIO", 0L)
+        if (prefillGpio > 0L) {
+            binding.layoutConditionalGpio.visibility = View.VISIBLE
+            binding.etPinNumber.setText(prefillGpio.toString())
+        }
+        val prefillStatus = intent.getStringExtra("PREFILL_STATUS")?.trim().orEmpty()
+        if (prefillStatus.equals("broken", ignoreCase = true)) {
+            binding.actStatus.setText("Hỏng", false)
+        }
+        val prefillNote = intent.getStringExtra("PREFILL_NOTE")?.trim().orEmpty()
+        if (prefillNote.isNotBlank()) {
+            binding.etNotes.setText(prefillNote)
         }
     }
 
@@ -255,18 +297,74 @@ class AddItemActivity : AppCompatActivity() {
 
     private fun setupImageSelector() {
         binding.btnSelectImage.setOnClickListener {
-            val options = arrayOf("Chụp ảnh", "Tải ảnh lên từ thư viện")
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Chọn ảnh vật dụng")
-                .setItems(options) { _, which ->
-                    when (which) {
-                        0 -> checkCameraAndLaunch()
-                        1 -> pickImageLauncher.launch("image/*")
-                    }
-                }
-                .setNegativeButton("Đóng", null)
-                .show()
+            showImagePickerDialog()
         }
+
+        binding.btnAnalyzeWithAi.setOnClickListener {
+            if (selectedImageBase64.isBlank()) {
+                Toast.makeText(this, "Vui lòng chọn hoặc chụp ảnh trước khi dùng AI", Toast.LENGTH_SHORT).show()
+                showImagePickerDialog()
+                return@setOnClickListener
+            }
+            analyzeSelectedImageWithAi()
+        }
+    }
+
+    private fun showImagePickerDialog() {
+        val options = arrayOf("Chụp ảnh", "Tải ảnh lên từ thư viện")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Chọn ảnh vật dụng")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> checkCameraAndLaunch()
+                    1 -> pickImageLauncher.launch("image/*")
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun analyzeSelectedImageWithAi() {
+        binding.btnAnalyzeWithAi.isEnabled = false
+        binding.btnAnalyzeWithAi.text = "Đang phân tích ảnh bằng AI..."
+
+        ApiClient.analyzeItemImage(
+            context = this,
+            imageBase64 = selectedImageBase64,
+            onSuccess = { res ->
+                if (isFinishing || isDestroyed) return@analyzeItemImage
+                binding.btnAnalyzeWithAi.isEnabled = true
+                binding.btnAnalyzeWithAi.text = "✨ Nhận diện ảnh bằng AI (Tự điền)"
+
+                if (res.name.isNotBlank()) {
+                    binding.etItemName.setText(res.name)
+                }
+                val matchedCat = categories.find { it.equals(res.category, ignoreCase = true) }
+                    ?: if (res.isElectronic) "Điện tử" else "Khác"
+                binding.actCategory.setText(matchedCat, false)
+                toggleGpioVisibility(matchedCat)
+
+                if (res.note.isNotBlank() && binding.etNotes.text.isNullOrBlank()) {
+                    binding.etNotes.setText(res.note)
+                }
+
+                Toast.makeText(
+                    this,
+                    "AI (${res.providerName} · ${res.model}) đã điền thông tin!",
+                    Toast.LENGTH_LONG
+                ).show()
+            },
+            onError = { err ->
+                if (isFinishing || isDestroyed) return@analyzeItemImage
+                binding.btnAnalyzeWithAi.isEnabled = true
+                binding.btnAnalyzeWithAi.text = "✨ Nhận diện ảnh bằng AI (Tự điền)"
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Thông báo AI Gateway")
+                    .setMessage(err.message)
+                    .setPositiveButton("Đã hiểu", null)
+                    .show()
+            }
+        )
     }
 
     private fun checkCameraAndLaunch() {
@@ -371,7 +469,7 @@ class AddItemActivity : AppCompatActivity() {
             binding.ivAddPreview.scaleType = ImageView.ScaleType.CENTER_CROP
             UiHelper.loadBase64Image(binding.ivAddPreview, selectedImageBase64, R.drawable.app_logo)
             binding.tvImagePrompt.text = "Đã chọn ảnh vật dụng"
-            binding.tvImageSubPrompt.text = "Chạm để chụp lại hoặc đổi ảnh"
+            binding.tvImageSubPrompt.text = "Chạm để chụp lại hoặc bấm Nhận diện AI"
         } else {
             val pad = (6 * density).toInt()
             binding.ivAddPreview.setPadding(pad, pad, pad, pad)
@@ -421,15 +519,18 @@ class AddItemActivity : AppCompatActivity() {
         val existing = editingDevice
         val docId = existing?.id ?: UUID.randomUUID().toString()
         val ownerId = existing?.userId?.ifBlank { targetUserId } ?: targetUserId
-        val isElectronic = DeviceModel.toFirestoreCategory(categoryDisplay) == "electronics"
+        val apiCategory = DeviceModel.toApiCategory(categoryDisplay)
+        val isElectronic = apiCategory == "electronics"
         val initialProvStatus = if (isElectronic && gpioPin > 0L) "PENDING" else "NONE"
 
         val device = DeviceModel(
             id = docId,
             devicedId = existing?.devicedId?.ifBlank { docId } ?: docId,
+            roomId = existing?.roomId?.ifBlank { targetRoomId } ?: targetRoomId,
             userId = ownerId,
+            ownerType = existing?.ownerType?.ifBlank { targetOwnerType } ?: targetOwnerType,
             name = name,
-            category = DeviceModel.toFirestoreCategory(categoryDisplay),
+            category = apiCategory,
             gpioPin = gpioPin,
             imageBase64 = selectedImageBase64,
             note = note,
@@ -444,40 +545,60 @@ class AddItemActivity : AppCompatActivity() {
         )
 
         binding.btnSaveItem.isEnabled = false
-        db.collection("devices").document(docId)
-            .set(device.toFirestoreMap())
-            .addOnSuccessListener {
-                // Cập nhật editingDevice để nếu user chọn lại chân khác không bị tạo trùng document mới
-                editingDevice = device
-                editingDeviceId = docId
 
-                val mqttTargetId = MqttManager.resolveTargetId(targetEsp32Id, ownerId)
-                // Nếu trước đó có gán GPIO nhưng nay bỏ GPIO hoặc đổi sang loại không phải Điện tử -> giải phóng chân trên ESP32
-                if (existing != null && existing.gpioPin > 0L && (!device.isElectronic() || gpioPin <= 0L) && mqttTargetId.isNotBlank()) {
-                    MqttManager.publish(MqttManager.provisionTopic(mqttTargetId, docId), "", retain = true)
-                    MqttManager.publish(MqttManager.ackTopic(mqttTargetId, docId), "", retain = true)
-                    MqttManager.publish(
-                        MqttManager.removeTopic(mqttTargetId, docId),
-                        MqttManager.buildRemovePayload(docId, existing.gpioPin.toInt())
-                    )
-                }
+        val onSaved: (DeviceModel) -> Unit = { savedDevice ->
+            editingDevice = savedDevice
+            editingDeviceId = savedDevice.id
 
-                Toast.makeText(
-                    this,
-                    if (existing != null) R.string.msg_item_updated else R.string.msg_item_saved,
-                    Toast.LENGTH_SHORT
-                ).show()
-
-                if (device.isElectronic() && gpioPin > 0L && mqttTargetId.isNotBlank()) {
-                    showEsp32ProvisionDialog(mqttTargetId, docId, name, gpioPin.toInt())
-                } else {
-                    finish()
-                }
+            val resultData = Intent().apply {
+                putExtra("SAVED_DEVICE_ID", savedDevice.id)
+                putExtra("SAVED_NAME", savedDevice.name)
+                putExtra("SAVED_CATEGORY", savedDevice.category)
+                putExtra("SAVED_CATEGORY_DISPLAY", savedDevice.getCategoryDisplayName())
+                putExtra("SAVED_PRICE", savedDevice.purchasePrice)
+                putExtra("SAVED_GPIO", savedDevice.gpioPin)
+                putExtra("SAVED_STATUS", savedDevice.status)
+                putExtra("SAVED_NOTE", savedDevice.note)
             }
-            .addOnFailureListener { e ->
-                binding.btnSaveItem.isEnabled = true
-                Toast.makeText(this, "Lỗi lưu thiết bị: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
+            setResult(Activity.RESULT_OK, resultData)
+
+            val mqttTargetId = MqttManager.resolveTargetId(targetEsp32Id, ownerId)
+            if (existing != null && existing.gpioPin > 0L && (!savedDevice.isElectronic() || gpioPin <= 0L) && mqttTargetId.isNotBlank()) {
+                MqttManager.publish(MqttManager.provisionTopic(mqttTargetId, savedDevice.id), "", retain = true)
+                MqttManager.publish(MqttManager.ackTopic(mqttTargetId, savedDevice.id), "", retain = true)
+                MqttManager.publish(
+                    MqttManager.removeTopic(mqttTargetId, savedDevice.id),
+                    MqttManager.buildRemovePayload(savedDevice.id, existing.gpioPin.toInt())
+                )
             }
+
+            Toast.makeText(
+                this,
+                if (existing != null) R.string.msg_item_updated else R.string.msg_item_saved,
+                Toast.LENGTH_SHORT
+            ).show()
+
+            if (savedDevice.isElectronic() && gpioPin > 0L && mqttTargetId.isNotBlank()) {
+                showEsp32ProvisionDialog(mqttTargetId, savedDevice.id, name, gpioPin.toInt())
+            } else {
+                finish()
+            }
+        }
+
+        val onFailed: (ApiClient.ApiError) -> Unit = { err ->
+            binding.btnSaveItem.isEnabled = true
+            if (err.statusCode == 409) {
+                binding.etPinNumber.error = err.message
+                binding.etPinNumber.requestFocus()
+            }
+            Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
+        }
+
+        if (existing != null) {
+            ApiClient.updateDevice(this, device, onSaved, onFailed)
+        } else {
+            ApiClient.createDevice(this, device, onSaved, onFailed)
+        }
     }
 
     private fun showEsp32ProvisionDialog(ownerId: String, deviceId: String, deviceName: String, gpioPin: Int) {
@@ -523,7 +644,6 @@ class AddItemActivity : AppCompatActivity() {
         val provTopic = MqttManager.provisionTopic(ownerId, deviceId)
         val provPayload = MqttManager.buildProvisionPayload(deviceId, deviceName, gpioPin)
 
-        // Xóa ACK cũ (nếu có) trước khi đăng ký nhận ACK mới và gửi lệnh provision dạng retain=true
         MqttManager.publish(ackTopic, "", retain = true, onSuccess = {
             MqttManager.subscribe(
                 topic = ackTopic,
@@ -541,12 +661,7 @@ class AddItemActivity : AppCompatActivity() {
                     val provStatus = if (ack.isSuccess) "READY" else "FAILED"
                     val provMsg = if (ack.isSuccess) "" else ack.message
                     editingDevice = editingDevice?.copy(provisionStatus = provStatus, provisionMessage = provMsg)
-                    db.collection("devices").document(deviceId).update(
-                        mapOf(
-                            "provisionStatus" to provStatus,
-                            "provisionMessage" to provMsg
-                        )
-                    )
+                    ApiClient.updateDeviceProvision(this, deviceId, provStatus, provMsg)
                     MqttManager.publish(provTopic, "", retain = true)
                     MqttManager.publish(ackTopic, "", retain = true)
 
@@ -580,7 +695,6 @@ class AddItemActivity : AppCompatActivity() {
                 }
             }
         }, onError = {
-            // Nếu chưa kết nối mạng/MQTT thì vẫn publish để client tự queue/connect
             MqttManager.publish(provTopic, provPayload, retain = true)
         })
 

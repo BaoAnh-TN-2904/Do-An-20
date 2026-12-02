@@ -126,6 +126,19 @@
                 </LinearLayout>
             </FrameLayout>
 
+            <!-- AI Vision Auto-fill Button -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAnalyzeWithAi"
+                style="@style/Widget.App.Button.Outlined"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
+                android:text="✨ Nhận diện ảnh bằng AI (Tự điền)"
+                android:textColor="@color/primary_blue"
+                android:textSize="14sp"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/primary_blue_light" />
+
             <!-- 1. Tên vật dụng -->
             <TextView
                 android:layout_width="wrap_content"

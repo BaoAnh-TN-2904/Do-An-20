@@ -214,6 +214,17 @@
 
             </LinearLayout>
 
+            <TextView
+                android:id="@+id/tvServerConfig"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:paddingVertical="6dp"
+                android:paddingHorizontal="12dp"
+                android:text="Cấu hình địa chỉ Server"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
+
         </LinearLayout>
 
     </androidx.constraintlayout.widget.ConstraintLayout>

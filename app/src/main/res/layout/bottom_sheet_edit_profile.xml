@@ -144,15 +144,15 @@
             android:textSize="14sp" />
     </com.google.android.material.textfield.TextInputLayout>
 
-    <!-- 3. Room / Space Name Input -->
+    <!-- 3. Room (Read-only, assigned by Admin) -->
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
         android:layout_marginBottom="6dp"
-        android:text="Tên phòng / Không gian *"
-        android:textColor="@color/text_primary"
-        android:textSize="14sp"
+        android:text="Phòng được xếp (Chỉ Chủ nhà chỉnh sửa)"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp"
         android:textStyle="bold" />
 
     <com.google.android.material.textfield.TextInputLayout
@@ -160,26 +160,29 @@
         style="@style/Widget.App.TextInputLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:enabled="false"
         app:startIconDrawable="@drawable/ic_home"
-        app:startIconTint="@color/primary_blue">
+        app:startIconTint="@color/text_muted">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/etEditRoom"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="vd: Phòng 402 • Căn hộ Harmony"
+            android:enabled="false"
+            android:hint="Chưa xếp phòng"
             android:inputType="text"
-            android:textColor="@color/text_primary"
+            android:textColor="@color/text_muted"
             android:textSize="14sp" />
     </com.google.android.material.textfield.TextInputLayout>
 
-    <!-- 4. ESP32 Chip ID Input -->
+    <!-- 4. Phone Number Input (replaces ESP32 input for tenant) -->
     <TextView
+        android:id="@+id/tvEditEsp32Label"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
         android:layout_marginBottom="6dp"
-        android:text="Mã ESP32 (6 ký tự cuối MAC)"
+        android:text="Số điện thoại liên hệ"
         android:textColor="@color/text_primary"
         android:textSize="14sp"
         android:textStyle="bold" />
@@ -196,8 +199,8 @@
             android:id="@+id/etEditEsp32Id"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="vd: E2F398 (xem Serial sau khi kết nối WiFi + MQTT)"
-            android:inputType="textCapCharacters"
+            android:hint="vd: 0901234567"
+            android:inputType="phone"
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
     </com.google.android.material.textfield.TextInputLayout>

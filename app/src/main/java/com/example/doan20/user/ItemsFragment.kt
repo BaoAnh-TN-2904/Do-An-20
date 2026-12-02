@@ -105,6 +105,8 @@ class ItemsFragment : Fragment(), MainActivity.DataRefreshable {
             val intent = Intent(requireContext(), AddItemActivity::class.java).apply {
                 putExtra("USER_ID", main.currentUser?.uid.orEmpty())
                 putExtra("ESP32_ID", main.currentUser?.esp32Id.orEmpty())
+                putExtra("ROOM_ID", main.currentUser?.roomId.orEmpty())
+                putExtra("OWNER_TYPE", "personal")
             }
             startActivity(intent)
         }

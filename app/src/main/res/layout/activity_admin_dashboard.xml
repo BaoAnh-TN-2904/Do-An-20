@@ -7,10 +7,10 @@
     android:background="#F8FAFC"
     android:orientation="vertical"
     android:paddingHorizontal="16dp"
-    android:paddingTop="24dp"
+    android:paddingTop="16dp"
     android:paddingBottom="8dp">
 
-    <!-- Top Header: Logo + App Name and Admin Badge -->
+    <!-- Top Header -->
     <LinearLayout
         android:id="@+id/headerLayout"
         android:layout_width="match_parent"
@@ -44,39 +44,50 @@
             android:layout_weight="1"
             android:text="Gọn Phòng"
             android:textColor="#2563EB"
-            android:textSize="24sp"
+            android:textSize="22sp"
             android:textStyle="bold" />
 
-        <!-- Nút Đăng xuất -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAdminAiStatus"
+            style="@style/Widget.App.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="8dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="0dp"
+            android:text="AI"
+            android:textColor="#2563EB"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="#BFDBFE" />
+
         <LinearLayout
             android:id="@+id/btnAdminLogout"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="34dp"
             android:background="@drawable/bg_badge_logout"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp">
+            android:paddingHorizontal="10dp">
 
             <ImageView
-                android:layout_width="16dp"
-                android:layout_height="16dp"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
                 app:srcCompat="@drawable/ic_logout"
                 app:tint="#D44242" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:text="Đăng xuất"
+                android:layout_marginStart="5dp"
+                android:text="Thoát"
                 android:textColor="#D44242"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
-
         </LinearLayout>
-
     </LinearLayout>
 
     <!-- Title & Subtitle -->
@@ -84,11 +95,10 @@
         android:id="@+id/tvTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:fontFamily="sans-serif"
-        android:text="Tổng quan admin"
+        android:layout_marginTop="12dp"
+        android:text="Quản lý Nhà trọ (Chủ nhà)"
         android:textColor="#17243B"
-        android:textSize="26sp"
+        android:textSize="22sp"
         android:textStyle="bold" />
 
     <TextView
@@ -96,101 +106,79 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:fontFamily="sans-serif"
-        android:text="Người dùng và thiết bị trong tầm tay."
+        android:text="Quản lý phòng, cư dân, thiết bị chung &amp; ESP32"
         android:textColor="#64748B"
-        android:textSize="14sp" />
+        android:textSize="13sp" />
 
-    <!-- Cards Row: Tổng người dùng & Tổng thiết bị -->
+    <!-- Stat Cards -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:baselineAligned="false"
         android:orientation="horizontal"
         android:weightSum="2">
 
-        <!-- Card 1: Tổng người dùng (Blue) -->
         <LinearLayout
-            android:id="@+id/cardTotalUsers"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_card_blue"
             android:orientation="vertical"
-            android:padding="16dp">
-
-            <ImageView
-                android:layout_width="24dp"
-                android:layout_height="24dp"
-                app:srcCompat="@drawable/ic_users"
-                app:tint="#FFFFFF" />
+            android:padding="14dp">
 
             <TextView
-                android:id="@+id/tvTotalUsers"
+                android:id="@+id/tvTotalRooms"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:fontFamily="sans-serif"
                 android:text="0"
                 android:textColor="#FFFFFF"
-                android:textSize="32sp"
+                android:textSize="28sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Tổng người dùng"
+                android:text="Tổng phòng"
                 android:textColor="#EFF6FF"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:textStyle="bold" />
 
+            <TextView
+                android:id="@+id/tvRoomSubtext"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="0 đang ở · 0 trống"
+                android:textColor="#DBEAFE"
+                android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Card 2: Tổng thiết bị (White) -->
         <LinearLayout
-            android:id="@+id/cardTotalDevices"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:background="@drawable/bg_card_white"
             android:orientation="vertical"
-            android:padding="16dp">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    app:srcCompat="@drawable/ic_devices"
-                    app:tint="#2563EB" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:text="Tổng thiết bị"
-                    android:textColor="#64748B"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-
-            </LinearLayout>
+            android:padding="14dp">
 
             <TextView
                 android:id="@+id/tvTotalDevices"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:fontFamily="sans-serif"
                 android:text="0"
                 android:textColor="#17243B"
-                android:textSize="32sp"
+                android:textSize="28sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Tài sản phòng"
+                android:textColor="#64748B"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -198,97 +186,210 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="0 hoạt động · 0 hỏng"
+                android:text="0 đang bật · 0 hỏng"
                 android:textColor="#64748B"
-                android:textSize="12sp" />
-
+                android:textSize="11sp" />
         </LinearLayout>
+    </LinearLayout>
 
+    <!-- Action Buttons Row -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:orientation="horizontal">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAddRoom"
+            style="@style/Widget.App.Button.Primary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="0.95"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="40dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="8dp"
+            android:text="+ Phòng"
+            android:textSize="12sp"
+            app:cornerRadius="10dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnCreateTenant"
+            style="@style/Widget.App.Button.Outlined"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="0.95"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="40dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="8dp"
+            android:text="+ Khách"
+            android:textColor="#2563EB"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="#BFDBFE" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnPendingTenants"
+            style="@style/Widget.App.Button.Outlined"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1.15"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:maxLines="1"
+            android:minWidth="0dp"
+            android:minHeight="40dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="8dp"
+            android:text="Chờ xếp (0)"
+            android:textColor="#92400E"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="#FDE68A" />
     </LinearLayout>
 
     <!-- Search Bar -->
     <LinearLayout
         android:id="@+id/searchLayout"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:layout_marginTop="14dp"
+        android:layout_height="44dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/bg_admin_search_bar"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:paddingHorizontal="12dp">
 
         <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
             app:srcCompat="@drawable/ic_admin_search"
             app:tint="#94A3B8" />
 
         <EditText
-            android:id="@+id/etSearchUser"
+            android:id="@+id/etSearchRoom"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layout_marginStart="10dp"
             android:background="@null"
-            android:hint="Tìm tên hoặc mã người dùng..."
+            android:hint="Tìm phòng, mã phòng, ESP32 hoặc cư dân..."
             android:imeOptions="actionSearch"
             android:inputType="text"
             android:maxLines="1"
             android:singleLine="true"
             android:textColor="#17243B"
             android:textColorHint="#94A3B8"
-            android:textSize="14sp" />
-
+            android:textSize="13sp" />
     </LinearLayout>
 
-    <!-- Section: Người dùng header -->
+    <!-- Quick Filter Chips -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:scrollbars="none">
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGroupRoomFilter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFilterAll"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Tất cả" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFilterOccupied"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Đang ở" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFilterEmpty"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Phòng trống" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFilterPowerOn"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Đang bật điện" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipFilterBroken"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Có đồ hỏng" />
+        </com.google.android.material.chip.ChipGroup>
+    </HorizontalScrollView>
+
+    <!-- Section Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Người dùng"
+            android:text="Danh sách phòng"
             android:textColor="#17243B"
-            android:textSize="18sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvUserCountBadge"
+            android:id="@+id/tvRoomCountBadge"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="end"
-            android:text="0 người dùng"
+            android:text="0 phòng"
             android:textColor="#64748B"
-            android:textSize="13sp" />
-
+            android:textSize="12sp" />
     </LinearLayout>
 
-    <!-- Scrollable User List -->
+    <!-- Room List -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
 
         <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvUsers"
+            android:id="@+id/rvRooms"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:overScrollMode="never"
             android:paddingBottom="12dp"
             android:scrollbars="vertical"
-            tools:itemCount="6"
-            tools:listitem="@layout/item_admin_user" />
+            tools:itemCount="4"
+            tools:listitem="@layout/item_admin_room" />
 
-        <!-- Empty state layout -->
         <LinearLayout
-            android:id="@+id/layoutEmptyUsers"
+            android:id="@+id/layoutEmptyRooms"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center"
@@ -297,15 +398,13 @@
             android:visibility="gone">
 
             <TextView
-                android:id="@+id/tvEmptyUsers"
+                android:id="@+id/tvEmptyRooms"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Chưa có người dùng nào trong hệ thống"
+                android:text="Chưa có phòng nào phù hợp"
                 android:textColor="#94A3B8"
                 android:textSize="14sp" />
-
         </LinearLayout>
-
     </FrameLayout>
 
 </LinearLayout>

@@ -33,7 +33,7 @@ class ItemAdapter(
         val context = binding.root.context
 
         binding.tvItemName.text = device.name
-        binding.tvCategory.text = device.getCategoryDisplayName()
+        binding.tvCategory.text = "${device.getCategoryDisplayName()} · ${device.getOwnerTypeDisplay()}"
 
         binding.ivItemImage.scaleType = if (device.imageBase64.isBlank()) {
             ImageView.ScaleType.FIT_CENTER

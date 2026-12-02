@@ -4,40 +4,47 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.util.Patterns
+import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.example.doan20.R
 import com.example.doan20.admin.AdminDashboardActivity
 import com.example.doan20.databinding.ActivityLoginBinding
+import com.example.doan20.network.ApiClient
+import com.example.doan20.network.SessionManager
 import com.example.doan20.user.MainActivity
 import com.example.doan20.utils.UiHelper
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
-import com.google.firebase.firestore.FirebaseFirestore
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 class LoginActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityLoginBinding
-    private lateinit var auth: FirebaseAuth
     private var isPasswordVisible = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Nếu đã có phiên đăng nhập hợp lệ, điều hướng thẳng theo đúng role trong session
+        val existingUser = SessionManager.getCurrentUser(this)
+        if (SessionManager.isLoggedIn(this) && existingUser != null) {
+            navigateAfterLogin(existingUser.isAdmin(), showToast = false)
+            return
+        }
+
         enableEdgeToEdge()
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
         UiHelper.applySystemBarPadding(binding.root)
 
-        auth = FirebaseAuth.getInstance()
-
-        // Chuyển sang màn hình đăng ký
         binding.tvRegister.setOnClickListener {
             startActivity(Intent(this, RegisterActivity::class.java))
         }
 
-        // Ẩn/hiện mật khẩu
+        binding.tvServerConfig.setOnClickListener {
+            showServerUrlDialog()
+        }
+
         binding.ivTogglePass.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
             if (isPasswordVisible) {
@@ -52,7 +59,6 @@ class LoginActivity : AppCompatActivity() {
             binding.etPass.setSelection(binding.etPass.text.length)
         }
 
-        // Đăng nhập
         binding.btnLogin.setOnClickListener {
             val email = binding.etEmail.text.toString().trim()
             val password = binding.etPass.text.toString()
@@ -82,42 +88,61 @@ class LoginActivity : AppCompatActivity() {
         binding.btnLogin.isEnabled = false
         binding.btnLogin.text = "Đang xử lý..."
 
-        auth.signInWithEmailAndPassword(email, password)
-            .addOnCompleteListener(this) { task ->
-                if (task.isSuccessful) {
-                    val uid = auth.currentUser?.uid
-                    if (uid != null) {
-                        FirebaseFirestore.getInstance().collection("users").document(uid).get()
-                            .addOnSuccessListener { doc ->
-                                val role = doc.getString("role")?.trim()?.lowercase().orEmpty()
-                                val isAdmin = role == "admin" || email.contains("admin", ignoreCase = true)
-                                navigateAfterLogin(isAdmin)
-                            }
-                            .addOnFailureListener {
-                                val isAdmin = email.contains("admin", ignoreCase = true)
-                                navigateAfterLogin(isAdmin)
-                            }
-                    } else {
-                        navigateAfterLogin(false)
-                    }
-                } else {
-                    resetLoginButton()
-                    val errorMessage = when (task.exception) {
-                        is FirebaseAuthInvalidUserException -> "Tài khoản không tồn tại!"
-                        is FirebaseAuthInvalidCredentialsException -> "Email hoặc mật khẩu không chính xác!"
-                        else -> "Đăng nhập thất bại: ${task.exception?.localizedMessage}"
-                    }
-                    Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
-                }
+        ApiClient.login(
+            context = this,
+            email = email,
+            password = password,
+            onSuccess = { authResult ->
+                // Chỉ tin tưởng role từ backend DB (2 role: admin / user), bỏ kiểm tra email
+                navigateAfterLogin(authResult.user.isAdmin(), showToast = true)
+            },
+            onError = { err ->
+                resetLoginButton()
+                Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
             }
+        )
     }
 
-    private fun navigateAfterLogin(isAdmin: Boolean) {
+    private fun showServerUrlDialog() {
+        val input = EditText(this).apply {
+            setText(SessionManager.getServerBaseUrl(this@LoginActivity))
+            hint = "http://10.0.2.2:3000"
+            setPadding(48, 32, 48, 24)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Địa chỉ Server Node.js")
+            .setMessage("Emulator dùng http://10.0.2.2:3000. Điện thoại thật dùng IP LAN máy tính (vd: http://192.168.1.10:3000).")
+            .setView(input)
+            .setPositiveButton("Lưu") { _, _ ->
+                SessionManager.setServerBaseUrl(this, input.text.toString())
+                Toast.makeText(
+                    this,
+                    "Server: ${SessionManager.getServerBaseUrl(this)}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNeutralButton("Mặc định (.env)") { _, _ ->
+                SessionManager.setServerBaseUrl(this, "")
+                Toast.makeText(
+                    this,
+                    "Đã đặt lại: ${SessionManager.getServerBaseUrl(this)}",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
+
+    private fun navigateAfterLogin(isAdmin: Boolean, showToast: Boolean) {
         val targetClass = if (isAdmin) {
-            Toast.makeText(this, "Đăng nhập quyền Quản trị thành công!", Toast.LENGTH_SHORT).show()
+            if (showToast) {
+                Toast.makeText(this, "Đăng nhập quyền Chủ nhà (Admin) thành công!", Toast.LENGTH_SHORT).show()
+            }
             AdminDashboardActivity::class.java
         } else {
-            Toast.makeText(this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show()
+            if (showToast) {
+                Toast.makeText(this, "Đăng nhập Người thuê thành công!", Toast.LENGTH_SHORT).show()
+            }
             MainActivity::class.java
         }
         val intent = Intent(this, targetClass).apply {

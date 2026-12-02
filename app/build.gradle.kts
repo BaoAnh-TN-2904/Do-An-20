@@ -1,8 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("com.google.gms.google-services")
 }
+
+fun loadDotEnv(file: File): Map<String, String> {
+    if (!file.exists()) return emptyMap()
+    val result = mutableMapOf<String, String>()
+    file.readLines(Charsets.UTF_8).forEach { rawLine ->
+        val line = rawLine.trim()
+        if (line.isEmpty() || line.startsWith("#")) return@forEach
+        val idx = line.indexOf('=')
+        if (idx <= 0) return@forEach
+        val key = line.substring(0, idx).trim()
+        val value = line.substring(idx + 1).trim().removeSurrounding("\"").removeSurrounding("'")
+        result[key] = value
+    }
+    return result
+}
+
+val dotEnv = loadDotEnv(rootProject.file(".env"))
+val serverBaseUrl = (dotEnv["SERVER_BASE_URL"] ?: "http://10.0.2.2:3000").trimEnd('/')
+val mqttHost = dotEnv["MQTT_HOST"] ?: "broker.hivemq.com"
+val mqttPort = (dotEnv["MQTT_PORT"] ?: "1883").toIntOrNull() ?: 1883
+val mqttTopicPrefix = dotEnv["MQTT_TOPIC_PREFIX"] ?: "doan20/"
 
 android {
     namespace = "com.example.doan20"
@@ -13,7 +35,12 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
+        versionName = "2.0"
+
+        buildConfigField("String", "SERVER_BASE_URL", "\"$serverBaseUrl\"")
+        buildConfigField("String", "MQTT_HOST", "\"$mqttHost\"")
+        buildConfigField("int", "MQTT_PORT", mqttPort.toString())
+        buildConfigField("String", "MQTT_TOPIC_PREFIX", "\"$mqttTopicPrefix\"")
     }
 
     buildTypes {
@@ -37,6 +64,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 
     packaging {
@@ -67,20 +95,16 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-livedata-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
-    // Firebase BoM & SDKs
-    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
-    implementation("com.google.firebase:firebase-analytics")
-    implementation("com.google.firebase:firebase-auth-ktx")
-    implementation("com.google.firebase:firebase-firestore-ktx")
+    // OkHttp for REST API + WebSocket realtime to Node.js backend
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // SVG rendering for Base64 SVG icons
     implementation("com.caverock:androidsvg-aar:1.4")
 
-    // HiveMQ MQTT Client
+    // HiveMQ MQTT Client (Giữ nguyên IoT ESP32)
     implementation("com.hivemq:hivemq-mqtt-client:1.3.3")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
 }
-

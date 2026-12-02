@@ -344,6 +344,7 @@
 
             <!-- Bottom Action Buttons: [Sửa] & [Xóa] -->
             <LinearLayout
+                android:id="@+id/layoutActionButtons"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
@@ -382,6 +383,20 @@
                     app:iconSize="18dp"
                     app:iconTint="@color/text_primary" />
             </LinearLayout>
+
+            <!-- Report Broken Action (shown for Tenant viewing shared Room Asset) -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnReportBroken"
+                style="@style/Widget.App.Button.Outlined"
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:layout_marginTop="20dp"
+                android:text="Báo hỏng tài sản phòng tới Chủ nhà"
+                android:textColor="@color/status_broken"
+                android:textSize="14sp"
+                android:visibility="gone"
+                app:cornerRadius="14dp"
+                app:strokeColor="@color/status_broken_border" />
 
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>

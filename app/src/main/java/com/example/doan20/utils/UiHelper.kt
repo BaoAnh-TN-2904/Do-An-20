@@ -51,8 +51,6 @@ object UiHelper {
 
     fun parseDateToDisplay(rawDate: Any?): String? {
         return when (rawDate) {
-            is com.google.firebase.Timestamp ->
-                SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(rawDate.toDate())
             is Number -> {
                 val millis = rawDate.toLong()
                 if (millis > 0L) SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(millis)) else null

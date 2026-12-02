@@ -41,7 +41,10 @@ class ProfileFragment : Fragment(), MainActivity.DataRefreshable {
         }
 
         binding.btnAdminDashboard.setOnClickListener {
-            startActivity(Intent(requireContext(), AdminDashboardActivity::class.java))
+            val user = (activity as? MainActivity)?.currentUser
+            if (user?.isAdmin() == true) {
+                startActivity(Intent(requireContext(), AdminDashboardActivity::class.java))
+            }
         }
 
         binding.btnSettingsLogout.setOnClickListener {
@@ -63,13 +66,14 @@ class ProfileFragment : Fragment(), MainActivity.DataRefreshable {
         val user = main.currentUser
         if (user != null) {
             binding.tvProfileName.text = user.fullName
-            val roomInfo = if (user.roomName.isNotBlank()) " · ${user.roomName}" else ""
-            val espInfo = if (user.esp32Id.isNotBlank()) "\nESP32: ${user.esp32Id}" else "\nChưa liên kết mã ESP32"
-            binding.tvProfileEmail.text = "${user.email}$roomInfo$espInfo"
+            val roomInfo = if (user.hasRoom()) " · ${user.roomName}" else " · Chưa xếp phòng"
+            val espInfo = if (user.esp32Id.isNotBlank()) "\nESP32 phòng: ${user.esp32Id}" else "\nPhòng chưa gắn mã ESP32"
+            val phoneInfo = if (user.phone.isNotBlank()) " · SĐT: ${user.phone}" else ""
+            binding.tvProfileEmail.text = "${user.email}$roomInfo$phoneInfo$espInfo"
             binding.tvAvatarInitials.text = user.getInitials()
             binding.btnAdminDashboard.visibility = if (user.isAdmin()) View.VISIBLE else View.GONE
         }
-        binding.tvMemoryCount.text = "${main.deviceList.size} vật dụng đang được lưu giữ"
+        binding.tvMemoryCount.text = "${main.deviceList.size} vật dụng trong phòng & cá nhân"
     }
 
     override fun onDestroyView() {

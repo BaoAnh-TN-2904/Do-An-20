@@ -8,17 +8,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.example.doan20.R
 import com.example.doan20.databinding.ActivityRegisterBinding
+import com.example.doan20.network.ApiClient
 import com.example.doan20.utils.UiHelper
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import com.google.firebase.firestore.FirebaseFirestore
 
 class RegisterActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityRegisterBinding
-    private lateinit var auth: FirebaseAuth
-    private lateinit var db: FirebaseFirestore
-
     private var isPasswordVisible = false
     private var isConfirmPasswordVisible = false
 
@@ -29,15 +24,10 @@ class RegisterActivity : AppCompatActivity() {
         setContentView(binding.root)
         UiHelper.applySystemBarPadding(binding.root)
 
-        auth = FirebaseAuth.getInstance()
-        db = FirebaseFirestore.getInstance()
-
-        // Chuyển về màn hình đăng nhập
         binding.tvLogin.setOnClickListener {
             finish()
         }
 
-        // Ẩn/hiện mật khẩu
         binding.ivTogglePass.setOnClickListener {
             isPasswordVisible = !isPasswordVisible
             if (isPasswordVisible) {
@@ -52,7 +42,6 @@ class RegisterActivity : AppCompatActivity() {
             binding.etPass.setSelection(binding.etPass.text.length)
         }
 
-        // Ẩn/hiện xác nhận mật khẩu
         binding.ivToggleConfirmPass.setOnClickListener {
             isConfirmPasswordVisible = !isConfirmPasswordVisible
             if (isConfirmPasswordVisible) {
@@ -67,7 +56,6 @@ class RegisterActivity : AppCompatActivity() {
             binding.etConfirmPass.setSelection(binding.etConfirmPass.text.length)
         }
 
-        // Đăng ký
         binding.btnRegister.setOnClickListener {
             val fullName = binding.etFullName.text.toString().trim()
             val email = binding.etEmail.text.toString().trim()
@@ -105,38 +93,24 @@ class RegisterActivity : AppCompatActivity() {
         binding.btnRegister.isEnabled = false
         binding.btnRegister.text = "Đang xử lý..."
 
-        auth.createUserWithEmailAndPassword(email, password)
-            .addOnCompleteListener(this) { task ->
-                if (task.isSuccessful) {
-                    val userId = auth.currentUser?.uid ?: return@addOnCompleteListener
-
-                    val userMap = hashMapOf(
-                        "uid" to userId,
-                        "fullName" to fullName,
-                        "email" to email,
-                        "createdAt" to System.currentTimeMillis()
-                    )
-
-                    db.collection("users").document(userId)
-                        .set(userMap)
-                        .addOnSuccessListener {
-                            Toast.makeText(this, "Đăng ký thành công!", Toast.LENGTH_SHORT).show()
-                            auth.signOut()
-                            finish()
-                        }
-                        .addOnFailureListener { e ->
-                            resetRegisterButton()
-                            Toast.makeText(this, "Lỗi lưu thông tin: ${e.message}", Toast.LENGTH_LONG).show()
-                        }
-                } else {
-                    resetRegisterButton()
-                    val errorMessage = when (task.exception) {
-                        is FirebaseAuthUserCollisionException -> "Email này đã được đăng ký!"
-                        else -> "Đăng ký thất bại: ${task.exception?.localizedMessage}"
-                    }
-                    Toast.makeText(this, errorMessage, Toast.LENGTH_LONG).show()
-                }
+        ApiClient.register(
+            context = this,
+            fullName = fullName,
+            email = email,
+            password = password,
+            onSuccess = {
+                Toast.makeText(
+                    this,
+                    "Đăng ký thành công! Vui lòng đăng nhập và chờ chủ nhà xếp phòng hoặc nhập mã phòng.",
+                    Toast.LENGTH_LONG
+                ).show()
+                finish()
+            },
+            onError = { err ->
+                resetRegisterButton()
+                Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
             }
+        )
     }
 
     private fun resetRegisterButton() {
