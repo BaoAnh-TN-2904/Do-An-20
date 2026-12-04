@@ -20,11 +20,17 @@ fun loadDotEnv(file: File): Map<String, String> {
     return result
 }
 
+fun resolveConfigValue(envKey: String, fallback: String?, defaultValue: String): String {
+    return System.getenv(envKey)?.trim()?.takeIf { it.isNotBlank() }
+        ?: fallback?.trim()?.takeIf { it.isNotBlank() }
+        ?: defaultValue
+}
+
 val dotEnv = loadDotEnv(rootProject.file(".env"))
-val serverBaseUrl = (System.getenv("SERVER_BASE_URL") ?: dotEnv["SERVER_BASE_URL"] ?: "http://10.0.2.2:3000").trimEnd('/')
-val mqttHost = System.getenv("MQTT_HOST") ?: dotEnv["MQTT_HOST"] ?: "broker.hivemq.com"
-val mqttPort = (System.getenv("MQTT_PORT") ?: dotEnv["MQTT_PORT"] ?: "1883").toIntOrNull() ?: 1883
-val mqttTopicPrefix = System.getenv("MQTT_TOPIC_PREFIX") ?: dotEnv["MQTT_TOPIC_PREFIX"] ?: "doan20/"
+val serverBaseUrl = resolveConfigValue("SERVER_BASE_URL", dotEnv["SERVER_BASE_URL"], "http://10.0.2.2:3000").trimEnd('/')
+val mqttHost = resolveConfigValue("MQTT_HOST", dotEnv["MQTT_HOST"], "broker.hivemq.com")
+val mqttPort = resolveConfigValue("MQTT_PORT", dotEnv["MQTT_PORT"], "1883").toIntOrNull() ?: 1883
+val mqttTopicPrefix = resolveConfigValue("MQTT_TOPIC_PREFIX", dotEnv["MQTT_TOPIC_PREFIX"], "doan20/")
 
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {
@@ -32,7 +38,7 @@ val keystoreProps = Properties().apply {
         keystorePropsFile.inputStream().use { load(it) }
     }
 }
-val releaseKeystorePath = System.getenv("KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile") ?: ""
+val releaseKeystorePath = resolveConfigValue("KEYSTORE_PATH", keystoreProps.getProperty("storeFile"), "")
 val releaseKeystoreFile = if (releaseKeystorePath.isNotBlank()) rootProject.file(releaseKeystorePath) else null
 val hasReleaseSigning = releaseKeystoreFile != null && releaseKeystoreFile.exists()
 

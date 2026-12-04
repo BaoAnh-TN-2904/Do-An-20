@@ -3,6 +3,7 @@ package com.example.doan20.network
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -42,13 +43,18 @@ object RealtimeClient {
         if (token.isBlank()) return
 
         val httpUrl = SessionManager.getServerBaseUrl(ctx)
+        if (httpUrl.toHttpUrlOrNull() == null) return
         val wsUrl = when {
-            httpUrl.startsWith("https://") -> "wss://" + httpUrl.removePrefix("https://")
-            httpUrl.startsWith("http://") -> "ws://" + httpUrl.removePrefix("http://")
+            httpUrl.startsWith("https://", ignoreCase = true) -> "wss://" + httpUrl.substring(8)
+            httpUrl.startsWith("http://", ignoreCase = true) -> "ws://" + httpUrl.substring(7)
             else -> "ws://$httpUrl"
         } + "/ws?token=$token"
 
-        val request = Request.Builder().url(wsUrl).build()
+        val request = try {
+            Request.Builder().url(wsUrl).build()
+        } catch (_: IllegalArgumentException) {
+            return
+        }
         webSocket = ApiClient.httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {

@@ -10,6 +10,7 @@ object SessionManager {
     private const val KEY_TOKEN = "jwt_token"
     private const val KEY_USER = "user_json"
     private const val KEY_SERVER_URL = "server_base_url"
+    private const val DEFAULT_FALLBACK_URL = "http://10.0.2.2:3000"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -51,13 +52,27 @@ object SessionManager {
             .apply()
     }
 
+    private fun normalizeServerUrl(raw: String?): String {
+        val trimmed = raw?.trim()?.trimEnd('/').orEmpty()
+        if (trimmed.isBlank()) return ""
+        return if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+    }
+
     fun getServerBaseUrl(context: Context): String {
-        val saved = prefs(context).getString(KEY_SERVER_URL, "")?.trim()?.trimEnd('/')
-        return if (!saved.isNullOrBlank()) saved else BuildConfig.SERVER_BASE_URL.trimEnd('/')
+        val saved = normalizeServerUrl(prefs(context).getString(KEY_SERVER_URL, ""))
+        if (saved.isNotBlank()) return saved
+        val fromBuildConfig = normalizeServerUrl(BuildConfig.SERVER_BASE_URL)
+        return fromBuildConfig.ifBlank { DEFAULT_FALLBACK_URL }
     }
 
     fun setServerBaseUrl(context: Context, url: String) {
-        val clean = url.trim().trimEnd('/')
+        val clean = normalizeServerUrl(url)
         val editor = prefs(context).edit()
         if (clean.isBlank()) {
             editor.remove(KEY_SERVER_URL)

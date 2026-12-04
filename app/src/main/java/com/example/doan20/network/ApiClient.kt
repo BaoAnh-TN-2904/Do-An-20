@@ -13,6 +13,7 @@ import com.example.doan20.model.SmartRoomStatus
 import com.example.doan20.model.UserModel
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -135,8 +136,21 @@ object ApiClient {
     ) {
         val baseUrl = SessionManager.getServerBaseUrl(context)
         val url = "$baseUrl$path"
+        val parsedUrl = url.toHttpUrlOrNull()
+        if (parsedUrl == null) {
+            postMain {
+                onError(
+                    ApiError(
+                        statusCode = 0,
+                        code = "INVALID_URL",
+                        message = "Địa chỉ server không hợp lệ ($baseUrl). Vui lòng cấu hình lại Server."
+                    )
+                )
+            }
+            return
+        }
 
-        val builder = Request.Builder().url(url)
+        val builder = Request.Builder().url(parsedUrl)
         if (requireAuth) {
             val token = SessionManager.getToken(context)
             if (token.isNotBlank()) {
