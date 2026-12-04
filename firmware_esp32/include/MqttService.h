@@ -12,7 +12,7 @@
  */
 struct IncomingCommand {
     String deviceId;
-    String action;    // "switch" hoặc "provision"
+    String action;    // "switch", "provision" hoặc "remove"
     bool targetState;
     int targetGpio;
 };
@@ -32,6 +32,13 @@ public:
     void publishState(const Device& dev);
     void clearRetainedState(const String& id);
     void publishAck(const String& id, int gpio, const char* status = "READY", const char* reason = "OK", const char* message = "", int state = 0);
+
+#ifdef ROOM_SMART_SAMPLE
+    bool publishSmartStatus(const char* jsonBuffer, size_t length);
+    void setSmartCommandCallback(const std::function<void(const byte*, unsigned int)>& callback) {
+        m_onSmartCommand = callback;
+    }
+#endif
 
     // Đăng ký callback xử lý lệnh từ App
     void setCommandCallback(const std::function<void(const IncomingCommand&)>& callback) {
@@ -61,4 +68,7 @@ private:
 
     std::function<void(const IncomingCommand&)> m_onCommandReceived;
     std::function<void(bool isFirstBoot)> m_onConnected;
+#ifdef ROOM_SMART_SAMPLE
+    std::function<void(const byte*, unsigned int)> m_onSmartCommand;
+#endif
 };

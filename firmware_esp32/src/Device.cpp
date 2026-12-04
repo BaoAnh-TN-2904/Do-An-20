@@ -15,6 +15,14 @@ bool Device::isValidOutputPin(int pin) {
     if (pin < 0 || pin > 33) return false;
     // Chân kết nối chip SPI Flash trên ESP32 không được can thiệp
     if (pin >= 6 && pin <= 11) return false;
+#ifdef ROOM_SMART_SAMPLE
+    // Khóa chân boot strapping (12) và toàn bộ chân đã cấp cho phần cứng DACS
+    if (pin == 12) return false;
+    if (pin == 16 || pin == 17) return false; // Radar LD2410 UART
+    if (pin == 21 || pin == 22) return false; // LCD I2C
+    if (pin == 25) return false;              // NeoPixel
+    if (pin == 32 || pin == 33) return false; // Button chuyển mode + LDR trong phòng
+#endif
     return true;
 }
 

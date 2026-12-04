@@ -133,10 +133,81 @@ export function createDatabase(dbPath, seedConfig) {
     CREATE INDEX IF NOT EXISTS idx_devices_roomId ON devices(roomId);
     CREATE INDEX IF NOT EXISTS idx_devices_userId ON devices(userId);
     CREATE INDEX IF NOT EXISTS idx_devices_ownerType ON devices(ownerType);
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      senderUid TEXT NOT NULL,
+      senderName TEXT NOT NULL DEFAULT '',
+      targetScope TEXT NOT NULL CHECK (targetScope IN ('all', 'room', 'user')),
+      targetRoomId TEXT NOT NULL DEFAULT '',
+      targetUserId TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'general' CHECK (category IN ('rent', 'maintenance', 'general')),
+      createdAt INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_reads (
+      notificationId TEXT NOT NULL,
+      userUid TEXT NOT NULL,
+      readAt INTEGER NOT NULL,
+      PRIMARY KEY (notificationId, userUid),
+      FOREIGN KEY (notificationId) REFERENCES notifications(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notifications_createdAt ON notifications(createdAt);
+    CREATE INDEX IF NOT EXISTS idx_notifications_targetRoom ON notifications(targetRoomId);
+    CREATE INDEX IF NOT EXISTS idx_notifications_targetUser ON notifications(targetUserId);
+
+    CREATE TABLE IF NOT EXISTS chat_conversations (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL CHECK (type IN ('direct', 'room')),
+      roomId TEXT NOT NULL DEFAULT '',
+      userA TEXT NOT NULL DEFAULT '',
+      userB TEXT NOT NULL DEFAULT '',
+      lastMessageText TEXT NOT NULL DEFAULT '',
+      lastMessageAt INTEGER NOT NULL DEFAULT 0,
+      createdAt INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      conversationId TEXT NOT NULL,
+      senderUid TEXT NOT NULL,
+      senderName TEXT NOT NULL DEFAULT '',
+      senderRole TEXT NOT NULL DEFAULT 'user',
+      text TEXT NOT NULL DEFAULT '',
+      imageBase64 TEXT NOT NULL DEFAULT '',
+      isDeleted INTEGER NOT NULL DEFAULT 0,
+      deletedByUid TEXT NOT NULL DEFAULT '',
+      createdAt INTEGER NOT NULL,
+      FOREIGN KEY (conversationId) REFERENCES chat_conversations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_reads (
+      conversationId TEXT NOT NULL,
+      userUid TEXT NOT NULL,
+      lastReadAt INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (conversationId, userUid),
+      FOREIGN KEY (conversationId) REFERENCES chat_conversations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_chat_conv_userA ON chat_conversations(userA);
+    CREATE INDEX IF NOT EXISTS idx_chat_conv_userB ON chat_conversations(userB);
+    CREATE INDEX IF NOT EXISTS idx_chat_conv_roomId ON chat_conversations(roomId);
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_created ON chat_messages(conversationId, createdAt);
   `);
 
+  ensureNotificationsImageColumn(db);
   seedInitialData(db, seedConfig);
   return db;
+}
+
+function ensureNotificationsImageColumn(db) {
+  const cols = db.prepare('PRAGMA table_info(notifications)').all();
+  if (!cols.some((c) => c.name === 'imageBase64')) {
+    db.exec("ALTER TABLE notifications ADD COLUMN imageBase64 TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 function seedInitialData(db, seedConfig) {

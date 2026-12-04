@@ -74,6 +74,39 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
+            <!-- Chat Button in Rounded Square Button -->
+            <FrameLayout
+                android:id="@+id/btnChat"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_toStartOf="@+id/btnNotification"
+                android:layout_marginEnd="8dp"
+                android:layout_centerVertical="true"
+                android:background="@drawable/bg_icon_button_square"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:src="@drawable/ic_chat"
+                    android:contentDescription="Trò chuyện"
+                    app:tint="@color/text_primary" />
+
+                <!-- Unread Chat Alert Dot -->
+                <View
+                    android:id="@+id/viewChatBadge"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="7dp"
+                    android:layout_marginEnd="7dp"
+                    android:background="@drawable/bg_stat_card_red"
+                    android:backgroundTint="@color/primary_blue"
+                    android:visibility="gone" />
+            </FrameLayout>
+
             <!-- Notification Bell in Rounded Square Button -->
             <FrameLayout
                 android:id="@+id/btnNotification"
@@ -373,6 +406,15 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
+
+        <!-- Smart Sample Room Card (shown when room has smartStatus) -->
+        <include
+            android:id="@+id/smartRoomCard"
+            layout="@layout/layout_smart_room_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="20dp"
+            android:layout_marginTop="16dp" />
 
         <!-- Section Header: Recent Items -->
         <LinearLayout

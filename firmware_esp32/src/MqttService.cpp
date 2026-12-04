@@ -40,7 +40,6 @@ void MqttService::setup(const char* broker, int port, const char* topicRoot) {
     m_mqttClient.setKeepAlive(10);      // Phát hiện đứt kết nối nhanh hơn (10s)
     m_mqttClient.setSocketTimeout(5);   // Tránh treo socket quá lâu (5s)
 
-    // Dùng lambda để chuyển tiếp callback vào phương thức của đối tượng
     m_mqttClient.setCallback([this](char* topic, byte* payload, unsigned int length) {
         this->handleMqttPayload(topic, payload, length);
     });
@@ -62,12 +61,28 @@ void MqttService::connectNonBlocking() {
     String clientId = "ESP32_DoAn20_" + m_deviceCode;
     Serial.printf("[MqttService] Đang kết nối %s:%d ... ", m_broker, m_port);
 
+#ifdef ROOM_SMART_SAMPLE
+    String lwtTopic = m_topicRoot + "/" + m_deviceCode + "/smart/status";
+    bool connected = m_mqttClient.connect(
+        clientId.c_str(),
+        nullptr,
+        nullptr,
+        lwtTopic.c_str(),
+        1,
+        true,
+        "{\"online\":false}",
+        false
+    );
+#else
     // Dùng cleanSession = false để Broker giữ các lệnh QoS 1 từ App khi ESP32 tạm mất mạng
-    if (m_mqttClient.connect(clientId.c_str(), nullptr, nullptr, nullptr, 0, false, nullptr, false)) {
+    bool connected = m_mqttClient.connect(clientId.c_str(), nullptr, nullptr, nullptr, 0, false, nullptr, false);
+#endif
+
+    if (connected) {
         Serial.println("Thành công!");
         Serial.println("=======================================================");
         Serial.printf("  MA ESP32 (6 KY TU CUOI MAC): %s\n", m_deviceCode.c_str());
-        Serial.printf("  WiFi IP: %s | Topic: %s/%s/device/...\n",
+        Serial.printf("  WiFi IP: %s | Topic: %s/%s/...\n",
                       WiFi.localIP().toString().c_str(),
                       m_topicRoot.c_str(),
                       m_deviceCode.c_str());
@@ -81,8 +96,11 @@ void MqttService::connectNonBlocking() {
         m_mqttClient.subscribe(provTopic.c_str(), 1);
         m_mqttClient.subscribe(removeTopic.c_str(), 1);
 
-        Serial.printf("[MqttService] Đã Subscribe:\n  -> %s\n  -> %s\n  -> %s\n",
-                      switchTopic.c_str(), provTopic.c_str(), removeTopic.c_str());
+#ifdef ROOM_SMART_SAMPLE
+        String smartCmdTopic = m_topicRoot + "/" + m_deviceCode + "/smart/cmd";
+        m_mqttClient.subscribe(smartCmdTopic.c_str(), 1);
+        Serial.printf("[MqttService] Đã Subscribe Smart Cmd:\n  -> %s\n", smartCmdTopic.c_str());
+#endif
 
         m_connectedAt = millis();
         m_pendingInitialSync = true;
@@ -166,9 +184,33 @@ void MqttService::publishAck(const String& id, int gpio, const char* status, con
     Serial.printf("[MqttService] Publish ACK: %s -> %s\n", topic.c_str(), buffer);
 }
 
+#ifdef ROOM_SMART_SAMPLE
+bool MqttService::publishSmartStatus(const char* jsonBuffer, size_t length) {
+    if (!m_mqttClient.connected()) return false;
+    String topic = m_topicRoot + "/" + m_deviceCode + "/smart/status";
+    return m_mqttClient.publish(
+        topic.c_str(),
+        reinterpret_cast<const uint8_t*>(jsonBuffer),
+        length,
+        true
+    );
+}
+#endif
+
 void MqttService::handleMqttPayload(char* topic, byte* payload, unsigned int length) {
-    // Bỏ qua bản tin rỗng (khi App xóa retained message trên Broker)
     if (length == 0) return;
+
+    String topicStr = String(topic);
+
+#ifdef ROOM_SMART_SAMPLE
+    String smartCmdTopic = m_topicRoot + "/" + m_deviceCode + "/smart/cmd";
+    if (topicStr == smartCmdTopic) {
+        if (m_onSmartCommand) {
+            m_onSmartCommand(payload, length);
+        }
+        return;
+    }
+#endif
 
     char payloadStr[512];
     if (length >= sizeof(payloadStr)) length = sizeof(payloadStr) - 1;
@@ -177,7 +219,6 @@ void MqttService::handleMqttPayload(char* topic, byte* payload, unsigned int len
 
     Serial.printf("\n[MqttService] Nhận tin [%s]: %s\n", topic, payloadStr);
 
-    String topicStr = String(topic);
     int firstSlash  = topicStr.indexOf('/');
     int secondSlash = topicStr.indexOf('/', firstSlash + 1);
     int thirdSlash  = topicStr.indexOf('/', secondSlash + 1);

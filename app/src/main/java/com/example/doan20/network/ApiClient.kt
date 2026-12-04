@@ -3,8 +3,13 @@ package com.example.doan20.network
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.example.doan20.model.ChatContactModel
+import com.example.doan20.model.ChatConversationModel
+import com.example.doan20.model.ChatMessageModel
 import com.example.doan20.model.DeviceModel
+import com.example.doan20.model.NotificationModel
 import com.example.doan20.model.RoomModel
+import com.example.doan20.model.SmartRoomStatus
 import com.example.doan20.model.UserModel
 import okhttp3.Call
 import okhttp3.Callback
@@ -60,22 +65,46 @@ object ApiClient {
     )
 
     data class ProposedDevice(
-        val name: String,
-        val category: String,
-        val categoryDisplay: String,
-        val purchasePrice: String,
-        val gpioPin: Long,
-        val status: String,
-        val note: String
+        val name: String = "",
+        val category: String = "other",
+        val categoryDisplay: String = "Khác",
+        val purchasePrice: String = "0",
+        val gpioPin: Long = 0L,
+        val status: String = "active",
+        val note: String = ""
+    )
+
+    data class ProposedNotification(
+        var targetScope: String = "all", // "all" | "room" | "user"
+        var targetRoomId: String = "",
+        var targetRoomName: String = "",
+        var targetUserId: String = "",
+        var targetUserName: String = "",
+        var targetLabel: String = "Toàn khu trọ",
+        var category: String = "general", // "rent" | "maintenance" | "general"
+        var title: String = "",
+        var message: String = ""
+    )
+
+    data class ProposedAction(
+        val type: String, // "CREATE_DEVICE" | "UPDATE_DEVICE" | "UPDATE_STATUS" | "DELETE_DEVICE" | "SEND_NOTIFICATION"
+        val targetDeviceId: String = "",
+        val previousName: String = "",
+        val ownerType: String = "personal",
+        var roomId: String = "",
+        var roomName: String = "",
+        var esp32Id: String = "",
+        var device: ProposedDevice = ProposedDevice(),
+        var notification: ProposedNotification? = null
     )
 
     data class AiChatMessage(
         val role: String, // "user" | "assistant"
         val text: String,
         val modelTag: String = "",
-        var proposedDevice: ProposedDevice? = null,
+        var proposedAction: ProposedAction? = null,
         var isSaving: Boolean = false,
-        var isAdded: Boolean = false,
+        var isCompleted: Boolean = false,
         var savedDeviceId: String = ""
     )
 
@@ -84,7 +113,7 @@ object ApiClient {
         val providerName: String,
         val model: String,
         val reply: String,
-        val proposedDevice: ProposedDevice? = null
+        val proposedAction: ProposedAction? = null
     )
 
     private fun postMain(block: () -> Unit) {
@@ -427,6 +456,71 @@ object ApiClient {
         )
     }
 
+    fun setRoomPower(
+        context: Context,
+        roomId: String,
+        isOn: Boolean,
+        onSuccess: (updatedCount: Int, mqttSent: Int) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply { put("isOn", isOn) }
+        request(context, "POST", "/api/rooms/$roomId/power", body,
+            onSuccess = { json ->
+                onSuccess(json.optInt("updatedCount", 0), json.optInt("mqttSent", 0))
+            },
+            onError = onError
+        )
+    }
+
+    fun setAllRoomsPower(
+        context: Context,
+        isOn: Boolean,
+        onSuccess: (roomCount: Int, updatedCount: Int, mqttSent: Int) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply { put("isOn", isOn) }
+        request(context, "POST", "/api/rooms/power-all", body,
+            onSuccess = { json ->
+                onSuccess(
+                    json.optInt("roomCount", 0),
+                    json.optInt("updatedCount", 0),
+                    json.optInt("mqttSent", 0)
+                )
+            },
+            onError = onError
+        )
+    }
+
+    fun sendSmartRoomCommand(
+        context: Context,
+        roomId: String,
+        mode: String? = null,
+        brightness: Int? = null,
+        targetLightPercent: Int? = null,
+        noPresenceOffSeconds: Int? = null,
+        noPresenceOffEnabled: Boolean? = null,
+        nightAutoEnabled: Boolean? = null,
+        power: Boolean? = null,
+        onSuccess: (SmartRoomStatus?) -> Unit = {},
+        onError: (ApiError) -> Unit = {}
+    ) {
+        val body = JSONObject().apply {
+            if (mode != null) put("mode", mode)
+            if (brightness != null) put("brightness", brightness)
+            if (targetLightPercent != null) put("targetLightPercent", targetLightPercent)
+            if (noPresenceOffSeconds != null) put("noPresenceOffSeconds", noPresenceOffSeconds)
+            if (noPresenceOffEnabled != null) put("noPresenceOffEnabled", noPresenceOffEnabled)
+            if (nightAutoEnabled != null) put("nightAutoEnabled", nightAutoEnabled)
+            if (power != null) put("power", power)
+        }
+        request(context, "POST", "/api/rooms/$roomId/smart-cmd", body,
+            onSuccess = { json ->
+                onSuccess(SmartRoomStatus.fromJson(json.optJSONObject("smartStatus")))
+            },
+            onError = onError
+        )
+    }
+
     fun getTenants(
         context: Context,
         onSuccess: (List<UserModel>) -> Unit,
@@ -635,6 +729,7 @@ object ApiClient {
         context: Context,
         message: String,
         history: List<AiChatMessage>,
+        roomId: String = "",
         onSuccess: (AiChatResult) -> Unit,
         onError: (ApiError) -> Unit
     ) {
@@ -650,22 +745,56 @@ object ApiClient {
         val body = JSONObject().apply {
             put("message", message)
             put("history", historyArr)
+            if (roomId.isNotBlank()) put("roomId", roomId)
         }
         request(context, "POST", "/api/ai/chat", body,
             onSuccess = { json ->
-                val propObj = json.optJSONObject("proposedDevice")
-                val proposed = if (propObj != null) {
-                    ProposedDevice(
-                        name = propObj.optString("name", ""),
-                        category = propObj.optString("category", "other"),
-                        categoryDisplay = propObj.optString("categoryDisplay", "Khác"),
-                        purchasePrice = propObj.optString("purchasePrice", "0"),
-                        gpioPin = propObj.optLong("gpioPin", 0L),
-                        status = propObj.optString("status", "active"),
-                        note = propObj.optString("note", "")
-                    ).takeIf { it.name.isNotBlank() }
+                val actionObj = json.optJSONObject("proposedAction")
+                val action = if (actionObj != null) {
+                    val actionType = actionObj.optString("type", "CREATE_DEVICE")
+                    if (actionType == "SEND_NOTIFICATION") {
+                        val notif = parseProposedNotification(actionObj.optJSONObject("notification"))
+                        if (notif != null) {
+                            ProposedAction(
+                                type = "SEND_NOTIFICATION",
+                                ownerType = "room",
+                                roomId = actionObj.optString("roomId", notif.targetRoomId),
+                                roomName = actionObj.optString("roomName", notif.targetRoomName),
+                                notification = notif
+                            )
+                        } else null
+                    } else {
+                        val devObj = actionObj.optJSONObject("device")
+                        val dev = parseProposedDevice(devObj)
+                        if (dev != null) {
+                            ProposedAction(
+                                type = actionType,
+                                targetDeviceId = actionObj.optString("targetDeviceId", ""),
+                                previousName = actionObj.optString("previousName", ""),
+                                ownerType = actionObj.optString("ownerType", "personal"),
+                                roomId = actionObj.optString("roomId", ""),
+                                roomName = actionObj.optString("roomName", ""),
+                                esp32Id = actionObj.optString("esp32Id", ""),
+                                device = dev
+                            )
+                        } else null
+                    }
                 } else {
-                    null
+                    val fallbackNotif = parseProposedNotification(json.optJSONObject("proposedNotification"))
+                    if (fallbackNotif != null) {
+                        ProposedAction(
+                            type = "SEND_NOTIFICATION",
+                            ownerType = "room",
+                            roomId = fallbackNotif.targetRoomId,
+                            roomName = fallbackNotif.targetRoomName,
+                            notification = fallbackNotif
+                        )
+                    } else {
+                        val fallbackDev = parseProposedDevice(json.optJSONObject("proposedDevice"))
+                        if (fallbackDev != null) {
+                            ProposedAction(type = "CREATE_DEVICE", device = fallbackDev)
+                        } else null
+                    }
                 }
                 onSuccess(
                     AiChatResult(
@@ -673,11 +802,276 @@ object ApiClient {
                         providerName = json.optString("providerName", ""),
                         model = json.optString("model", ""),
                         reply = json.optString("reply", ""),
-                        proposedDevice = proposed
+                        proposedAction = action
                     )
                 )
             },
             onError = onError
+        )
+    }
+
+    private fun parseProposedNotification(obj: JSONObject?): ProposedNotification? {
+        if (obj == null) return null
+        val title = obj.optString("title", "").trim()
+        val message = obj.optString("message", "").trim()
+        if (title.isBlank() || message.isBlank()) return null
+        return ProposedNotification(
+            targetScope = obj.optString("targetScope", "all"),
+            targetRoomId = obj.optString("targetRoomId", ""),
+            targetRoomName = obj.optString("targetRoomName", ""),
+            targetUserId = obj.optString("targetUserId", ""),
+            targetUserName = obj.optString("targetUserName", ""),
+            targetLabel = obj.optString("targetLabel", "Toàn khu trọ"),
+            category = obj.optString("category", "general"),
+            title = title,
+            message = message
+        )
+    }
+
+    // ==================== NOTIFICATIONS ====================
+
+    fun getNotifications(
+        context: Context,
+        onSuccess: (List<NotificationModel>, unreadCount: Int) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        request(context, "GET", "/api/notifications", null,
+            onSuccess = { json ->
+                val arr = json.optJSONArray("notifications")
+                val list = mutableListOf<NotificationModel>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { list.add(NotificationModel.fromJson(it)) }
+                    }
+                }
+                val unreadCount = json.optInt("unreadCount", list.count { !it.isRead })
+                onSuccess(list, unreadCount)
+            },
+            onError = onError
+        )
+    }
+
+    fun sendNotification(
+        context: Context,
+        targetScope: String,
+        targetRoomId: String,
+        targetUserId: String,
+        category: String,
+        title: String,
+        message: String,
+        onSuccess: (NotificationModel) -> Unit,
+        onError: (ApiError) -> Unit,
+        imageBase64: String = ""
+    ) {
+        val body = JSONObject().apply {
+            put("targetScope", targetScope)
+            put("targetRoomId", targetRoomId)
+            put("targetUserId", targetUserId)
+            put("category", category)
+            put("title", title)
+            put("message", message)
+            if (imageBase64.isNotBlank()) put("imageBase64", imageBase64)
+        }
+        request(context, "POST", "/api/notifications", body,
+            onSuccess = { json ->
+                onSuccess(NotificationModel.fromJson(json.optJSONObject("notification")))
+            },
+            onError = onError
+        )
+    }
+
+    fun markNotificationRead(
+        context: Context,
+        notificationId: String,
+        onSuccess: () -> Unit = {},
+        onError: (ApiError) -> Unit = {}
+    ) {
+        request(context, "PATCH", "/api/notifications/$notificationId/read", JSONObject(),
+            onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    fun markAllNotificationsRead(
+        context: Context,
+        onSuccess: () -> Unit = {},
+        onError: (ApiError) -> Unit = {}
+    ) {
+        request(context, "POST", "/api/notifications/read-all", JSONObject(),
+            onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    fun deleteNotification(
+        context: Context,
+        notificationId: String,
+        onSuccess: () -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        request(context, "DELETE", "/api/notifications/$notificationId", null,
+            onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    // ==================== CHAT ====================
+
+    fun getChatUnreadSummary(
+        context: Context,
+        onSuccess: (unreadMessages: Int, unreadNotifications: Int, totalUnread: Int) -> Unit,
+        onError: (ApiError) -> Unit = {}
+    ) {
+        request(context, "GET", "/api/chat/unread-summary", null,
+            onSuccess = { json ->
+                onSuccess(
+                    json.optInt("unreadMessages", 0),
+                    json.optInt("unreadNotifications", 0),
+                    json.optInt("totalUnread", 0)
+                )
+            },
+            onError = onError
+        )
+    }
+
+    fun getChatContacts(
+        context: Context,
+        onSuccess: (List<ChatContactModel>) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        request(context, "GET", "/api/chat/contacts", null,
+            onSuccess = { json ->
+                val arr = json.optJSONArray("contacts")
+                val list = mutableListOf<ChatContactModel>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { list.add(ChatContactModel.fromJson(it)) }
+                    }
+                }
+                onSuccess(list)
+            },
+            onError = onError
+        )
+    }
+
+    fun getChatConversations(
+        context: Context,
+        onSuccess: (List<ChatConversationModel>, totalUnreadMessages: Int) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        request(context, "GET", "/api/chat/conversations", null,
+            onSuccess = { json ->
+                val arr = json.optJSONArray("conversations")
+                val list = mutableListOf<ChatConversationModel>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { list.add(ChatConversationModel.fromJson(it)) }
+                    }
+                }
+                val totalUnread = json.optInt("totalUnreadMessages", list.sumOf { it.unreadCount })
+                onSuccess(list, totalUnread)
+            },
+            onError = onError
+        )
+    }
+
+    fun openDirectChat(
+        context: Context,
+        peerUid: String,
+        onSuccess: (ChatConversationModel) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply { put("peerUid", peerUid) }
+        request(context, "POST", "/api/chat/conversations/direct", body,
+            onSuccess = { json ->
+                onSuccess(ChatConversationModel.fromJson(json.optJSONObject("conversation")))
+            },
+            onError = onError
+        )
+    }
+
+    fun getChatMessages(
+        context: Context,
+        conversationId: String,
+        onSuccess: (ChatConversationModel, List<ChatMessageModel>) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val encodedId = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        request(context, "GET", "/api/chat/conversations/$encodedId/messages?limit=100", null,
+            onSuccess = { json ->
+                val conv = ChatConversationModel.fromJson(json.optJSONObject("conversation"))
+                val arr = json.optJSONArray("messages")
+                val list = mutableListOf<ChatMessageModel>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { list.add(ChatMessageModel.fromJson(it)) }
+                    }
+                }
+                onSuccess(conv, list)
+            },
+            onError = onError
+        )
+    }
+
+    fun sendChatMessage(
+        context: Context,
+        conversationId: String,
+        text: String,
+        imageBase64: String = "",
+        onSuccess: (ChatMessageModel) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val encodedId = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        val body = JSONObject().apply {
+            put("text", text)
+            if (imageBase64.isNotBlank()) put("imageBase64", imageBase64)
+        }
+        request(context, "POST", "/api/chat/conversations/$encodedId/messages", body,
+            onSuccess = { json ->
+                onSuccess(ChatMessageModel.fromJson(json.optJSONObject("message")))
+            },
+            onError = onError
+        )
+    }
+
+    fun markChatConversationRead(
+        context: Context,
+        conversationId: String,
+        onSuccess: () -> Unit = {},
+        onError: (ApiError) -> Unit = {}
+    ) {
+        val encodedId = java.net.URLEncoder.encode(conversationId, "UTF-8")
+        request(context, "POST", "/api/chat/conversations/$encodedId/read", JSONObject(),
+            onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    fun deleteChatMessage(
+        context: Context,
+        messageId: String,
+        onSuccess: () -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val encodedId = java.net.URLEncoder.encode(messageId, "UTF-8")
+        request(context, "DELETE", "/api/chat/messages/$encodedId", null,
+            onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    private fun parseProposedDevice(propObj: JSONObject?): ProposedDevice? {
+        if (propObj == null) return null
+        val name = propObj.optString("name", "")
+        if (name.isBlank()) return null
+        return ProposedDevice(
+            name = name,
+            category = propObj.optString("category", "other"),
+            categoryDisplay = propObj.optString("categoryDisplay", "Khác"),
+            purchasePrice = propObj.optString("purchasePrice", "0"),
+            gpioPin = propObj.optLong("gpioPin", 0L),
+            status = propObj.optString("status", "active"),
+            note = propObj.optString("note", "")
         )
     }
 }

@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import com.example.doan20.admin.AdminDashboardActivity
+import com.example.doan20.chat.ChatHubActivity
 import com.example.doan20.databinding.FragmentProfileBinding
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -38,6 +39,10 @@ class ProfileFragment : Fragment(), MainActivity.DataRefreshable {
 
         binding.btnNotificationSettings.setOnClickListener {
             NotificationsBottomSheet().show(childFragmentManager, NotificationsBottomSheet.TAG)
+        }
+
+        binding.btnOpenChatHub.setOnClickListener {
+            startActivity(Intent(requireContext(), ChatHubActivity::class.java))
         }
 
         binding.btnAdminDashboard.setOnClickListener {
@@ -74,6 +79,12 @@ class ProfileFragment : Fragment(), MainActivity.DataRefreshable {
             binding.btnAdminDashboard.visibility = if (user.isAdmin()) View.VISIBLE else View.GONE
         }
         binding.tvMemoryCount.text = "${main.deviceList.size} vật dụng trong phòng & cá nhân"
+        val totalUnread = main.unreadChatCount + main.unreadNotificationCount
+        binding.tvChatHubSubtitleProfile.text = if (totalUnread > 0) {
+            "$totalUnread tin nhắn / thông báo chưa đọc"
+        } else {
+            "Thông báo Chủ nhà & Nhắn tin riêng"
+        }
     }
 
     override fun onDestroyView() {

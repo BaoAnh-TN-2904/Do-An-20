@@ -109,6 +109,7 @@
                 android:padding="12dp">
 
                 <TextView
+                    android:id="@+id/tvProposedTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Đề xuất thêm vật dụng"

@@ -87,12 +87,34 @@
                 android:textSize="12sp"
                 android:textStyle="bold"
                 tools:text="1/2 người · 2 tài sản · 1 đang bật" />
+
+            <TextView
+                android:id="@+id/tvRoomSmartBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_badge_category"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="2dp"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:text="● Smart Online · Có người · Auto (65%)"
+                tools:visibility="visible" />
         </LinearLayout>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switchRoomPower"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            app:thumbTint="@color/switch_thumb_selector"
+            app:trackTint="@color/switch_track_selector" />
 
         <ImageView
             android:layout_width="20dp"
             android:layout_height="20dp"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="4dp"
             app:srcCompat="@drawable/ic_admin_chevron_right"
             app:tint="#94A3B8" />
     </LinearLayout>

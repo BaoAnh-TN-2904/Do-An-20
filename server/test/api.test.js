@@ -317,6 +317,7 @@ test('AI Chat extracts CREATE_DEVICE proposedDevice from <ACTION_JSON> and strip
       mockFetch
     );
     assert.equal(out.reply, 'Mình đã chuẩn bị thông tin Quạt bàn giá 350.000đ gắn chân GPIO 18.');
+    assert.equal(out.proposedAction.type, 'CREATE_DEVICE');
     assert.deepEqual(out.proposedDevice, {
       name: 'Quạt bàn',
       category: 'electronics',
@@ -329,5 +330,602 @@ test('AI Chat extracts CREATE_DEVICE proposedDevice from <ACTION_JSON> and strip
   } finally {
     delete process.env.AI_PRIMARY_ENABLED;
     delete process.env.AI_PRIMARY_API_KEY;
+  }
+});
+
+test('AI Chat handles UPDATE_DEVICE, DELETE_DEVICE, and RBAC on room assets', async () => {
+  process.env.AI_PRIMARY_ENABLED = 'true';
+  process.env.AI_PRIMARY_API_KEY = 'fake-primary-key';
+
+  const tenant = { fullName: 'Nam', role: 'user' };
+  const devices = [
+    {
+      id: 'dev-personal-1',
+      name: 'Quạt bàn',
+      category: 'electronics',
+      ownerType: 'personal',
+      status: 'active',
+      isOn: false,
+      gpioPin: 18,
+      purchasePrice: '350000',
+      note: 'Quạt cũ'
+    },
+    {
+      id: 'dev-room-1',
+      name: 'Đèn trần phòng 101',
+      category: 'electronics',
+      ownerType: 'room',
+      status: 'active',
+      isOn: false,
+      gpioPin: 14,
+      purchasePrice: '300000',
+      note: ''
+    }
+  ];
+
+  const replyWithJson = (text) => async () =>
+    new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+      { status: 200 }
+    );
+
+  try {
+    // 1. Update personal item (merges existing purchasePrice/gpioPin)
+    const editRes = await chatWithRoomContext(
+      { user: tenant, room: null, devices, message: 'Đổi giá quạt bàn thành 420k' },
+      replyWithJson('Đã chuẩn bị sửa giá.\n<ACTION_JSON>{"type":"UPDATE_DEVICE","deviceId":"dev-personal-1","device":{"purchasePrice":"420000"}}</ACTION_JSON>')
+    );
+    assert.equal(editRes.proposedAction.type, 'UPDATE_DEVICE');
+    assert.equal(editRes.proposedAction.targetDeviceId, 'dev-personal-1');
+    assert.equal(editRes.proposedAction.device.name, 'Quạt bàn');
+    assert.equal(editRes.proposedAction.device.purchasePrice, '420000');
+    assert.equal(editRes.proposedAction.device.gpioPin, 18);
+
+    // 2. Delete personal item
+    const delRes = await chatWithRoomContext(
+      { user: tenant, room: null, devices, message: 'Xóa quạt bàn' },
+      replyWithJson('Xác nhận xóa nhé.\n<ACTION_JSON>{"type":"DELETE_DEVICE","deviceId":"dev-personal-1"}</ACTION_JSON>')
+    );
+    assert.equal(delRes.proposedAction.type, 'DELETE_DEVICE');
+    assert.equal(delRes.proposedAction.targetDeviceId, 'dev-personal-1');
+
+    // 3. Tenant tries to delete shared room asset -> blocked
+    const delRoomDenied = await chatWithRoomContext(
+      { user: tenant, room: null, devices, message: 'Xóa đèn trần phòng 101' },
+      replyWithJson('Ok.\n<ACTION_JSON>{"type":"DELETE_DEVICE","deviceId":"dev-room-1"}</ACTION_JSON>')
+    );
+    assert.equal(delRoomDenied.proposedAction, null);
+    assert.ok(delRoomDenied.reply.includes('không thể xóa'));
+
+    // 4. Tenant reports broken on shared room asset -> allowed as UPDATE_STATUS
+    const reportRoomBroken = await chatWithRoomContext(
+      { user: tenant, room: null, devices, message: 'Báo hỏng đèn trần' },
+      replyWithJson('Đã ghi nhận.\n<ACTION_JSON>{"type":"UPDATE_DEVICE","deviceId":"dev-room-1","device":{"status":"broken","note":"Đèn nhấp nháy"}}</ACTION_JSON>')
+    );
+    assert.equal(reportRoomBroken.proposedAction.type, 'UPDATE_STATUS');
+    assert.equal(reportRoomBroken.proposedAction.targetDeviceId, 'dev-room-1');
+    assert.equal(reportRoomBroken.proposedAction.device.status, 'broken');
+  } finally {
+    delete process.env.AI_PRIMARY_ENABLED;
+    delete process.env.AI_PRIMARY_API_KEY;
+  }
+});
+
+test('Notifications API: Admin send/list/delete and Tenant scoped read state', async () => {
+  const ctx = await startTestServer();
+  try {
+    const adminLogin = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.adminEmail, password: SEED.adminPassword }
+    });
+    const adminToken = adminLogin.data.token;
+
+    const userLogin = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.userEmail, password: SEED.userPassword }
+    });
+    const user101Token = userLogin.data.token; // in room-101
+
+    // Register second tenant in room-102
+    await api(ctx.baseUrl, '/api/auth/register', {
+      method: 'POST',
+      body: { fullName: 'Khách P102', email: 'p102@doan20.local', password: 'password123' }
+    });
+    const t2Login = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: 'p102@doan20.local', password: 'password123' }
+    });
+    const user102Token = t2Login.data.token;
+    await api(ctx.baseUrl, '/api/auth/join-room', {
+      method: 'POST',
+      token: user102Token,
+      body: { roomCode: 'P102' }
+    });
+
+    // Tenant cannot send notification
+    const deniedSend = await api(ctx.baseUrl, '/api/notifications', {
+      method: 'POST',
+      token: user101Token,
+      body: { targetScope: 'all', title: 'Test', message: 'Denied' }
+    });
+    assert.equal(deniedSend.status, 403);
+
+    // Admin sends 1 notification to all, 1 to room-101
+    const sendAll = await api(ctx.baseUrl, '/api/notifications', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        targetScope: 'all',
+        category: 'general',
+        title: 'Lịch bảo trì điện',
+        message: 'Chiều thứ 7 bảo trì tủ điện tổng lúc 14h.'
+      }
+    });
+    assert.equal(sendAll.status, 201);
+
+    const sendRoom101 = await api(ctx.baseUrl, '/api/notifications', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        targetScope: 'room',
+        targetRoomId: 'room-101',
+        category: 'rent',
+        title: 'Nhắc tiền phòng 101',
+        message: 'Vui lòng đóng tiền phòng 2.800.000đ trước ngày 5.'
+      }
+    });
+    assert.equal(sendRoom101.status, 201);
+
+    // Tenant in room-101 sees both (unreadCount=2); Tenant in room-102 sees only 'all' (unreadCount=1)
+    const list101 = await api(ctx.baseUrl, '/api/notifications', { token: user101Token });
+    assert.equal(list101.status, 200);
+    assert.equal(list101.data.notifications.length, 2);
+    assert.equal(list101.data.unreadCount, 2);
+
+    const list102 = await api(ctx.baseUrl, '/api/notifications', { token: user102Token });
+    assert.equal(list102.status, 200);
+    assert.equal(list102.data.notifications.length, 1);
+    assert.equal(list102.data.unreadCount, 1);
+
+    // Mark 1 notification as read for tenant 101
+    const markOne = await api(ctx.baseUrl, `/api/notifications/${sendRoom101.data.notification.id}/read`, {
+      method: 'PATCH',
+      token: user101Token
+    });
+    assert.equal(markOne.status, 200);
+
+    const list101After = await api(ctx.baseUrl, '/api/notifications', { token: user101Token });
+    assert.equal(list101After.data.unreadCount, 1);
+
+    // Admin sees readCount=1 on room-101 notification
+    const adminList = await api(ctx.baseUrl, '/api/notifications', { token: adminToken });
+    assert.equal(adminList.status, 200);
+    assert.equal(adminList.data.notifications.length, 2);
+    const roomNotifSummary = adminList.data.notifications.find((n) => n.id === sendRoom101.data.notification.id);
+    assert.equal(roomNotifSummary.readCount, 1);
+    assert.equal(roomNotifSummary.targetLabel, 'Phòng 101');
+
+    // Mark all read for tenant 101
+    const markAll = await api(ctx.baseUrl, '/api/notifications/read-all', {
+      method: 'POST',
+      token: user101Token
+    });
+    assert.equal(markAll.status, 200);
+    assert.equal(markAll.data.markedCount, 1);
+
+    // Tenant cannot delete; Admin can recall/delete
+    const deniedDel = await api(ctx.baseUrl, `/api/notifications/${sendAll.data.notification.id}`, {
+      method: 'DELETE',
+      token: user101Token
+    });
+    assert.equal(deniedDel.status, 403);
+
+    const adminDel = await api(ctx.baseUrl, `/api/notifications/${sendAll.data.notification.id}`, {
+      method: 'DELETE',
+      token: adminToken
+    });
+    assert.equal(adminDel.status, 200);
+
+    const list102AfterDel = await api(ctx.baseUrl, '/api/notifications', { token: user102Token });
+    assert.equal(list102AfterDel.data.notifications.length, 0);
+  } finally {
+    ctx.server.close();
+    ctx.db.close();
+  }
+});
+
+test('Admin AI Chat injects property-wide context and extracts SEND_NOTIFICATION + room CREATE_DEVICE', async () => {
+  process.env.AI_PRIMARY_ENABLED = 'true';
+  process.env.AI_PRIMARY_API_KEY = 'fake-primary-key';
+
+  const adminUser = { fullName: 'Chủ nhà', role: 'admin' };
+  const rooms = [
+    {
+      id: 'room-101',
+      roomName: 'Phòng 101',
+      floor: 'Tầng 1',
+      price: 2800000,
+      capacity: 2,
+      status: 'occupied',
+      esp32Id: 'E2F398',
+      occupants: [{ uid: 'u-1', fullName: 'Nguyễn Văn Nam', phone: '0901234567', userCode: 'ND-001' }]
+    },
+    {
+      id: 'room-102',
+      roomName: 'Phòng 102',
+      floor: 'Tầng 1',
+      price: 3200000,
+      capacity: 3,
+      status: 'empty',
+      esp32Id: '',
+      occupants: []
+    }
+  ];
+  const unassignedUsers = [{ uid: 'u-2', fullName: 'Trần Thị Hoa', phone: '0911111111', userCode: 'ND-002' }];
+  const devices = [
+    {
+      id: 'dev-101',
+      roomId: 'room-101',
+      name: 'Đèn trần phòng 101',
+      category: 'electronics',
+      ownerType: 'room',
+      status: 'broken',
+      isOn: false,
+      gpioPin: 14,
+      purchasePrice: '350000',
+      note: 'Hỏng công tắc'
+    }
+  ];
+
+  let capturedPrompt = '';
+  const mockWithReply = (text) => async (_url, init) => {
+    capturedPrompt = JSON.parse(init.body).contents[0].parts[0].text;
+    return new Response(
+      JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }),
+      { status: 200 }
+    );
+  };
+
+  try {
+    // 1. Draft notification for room-101
+    const notifRes = await chatWithRoomContext(
+      {
+        user: adminUser,
+        room: null,
+        rooms,
+        unassignedUsers,
+        devices,
+        message: 'Soạn thông báo nhắc tiền phòng cho Phòng 101'
+      },
+      mockWithReply(
+        'Mình đã soạn thông báo nhắc tiền phòng.\n<ACTION_JSON>{"type":"SEND_NOTIFICATION","notification":{"targetScope":"room","targetRoomName":"Phòng 101","category":"rent","title":"Nhắc đóng tiền Phòng 101","message":"Chào Nam, vui lòng thanh toán tiền phòng tháng này là 2.800.000đ."}}</ACTION_JSON>'
+      )
+    );
+    assert.ok(capturedPrompt.includes('Phòng 102'));
+    assert.ok(capturedPrompt.includes('Trần Thị Hoa'));
+    assert.ok(capturedPrompt.includes('Đèn trần phòng 101'));
+    assert.equal(notifRes.proposedAction.type, 'SEND_NOTIFICATION');
+    assert.equal(notifRes.proposedNotification.targetScope, 'room');
+    assert.equal(notifRes.proposedNotification.targetRoomId, 'room-101');
+    assert.equal(notifRes.proposedNotification.targetLabel, 'Phòng 101');
+    assert.equal(notifRes.proposedNotification.category, 'rent');
+
+    // 2. Room-scoped CREATE_DEVICE for admin
+    const createRes = await chatWithRoomContext(
+      {
+        user: adminUser,
+        room: rooms[1],
+        rooms,
+        unassignedUsers,
+        devices,
+        message: 'Thêm tủ lạnh 4 triệu cho Phòng 102'
+      },
+      mockWithReply(
+        'Đã chuẩn bị thêm Tủ lạnh vào Phòng 102.\n<ACTION_JSON>{"type":"CREATE_DEVICE","roomName":"Phòng 102","device":{"name":"Tủ lạnh","category":"Điện tử","purchasePrice":"4000000","gpioPin":0,"status":"active","note":""}}</ACTION_JSON>'
+      )
+    );
+    assert.equal(createRes.proposedAction.type, 'CREATE_DEVICE');
+    assert.equal(createRes.proposedAction.ownerType, 'room');
+    assert.equal(createRes.proposedAction.roomId, 'room-102');
+    assert.equal(createRes.proposedAction.roomName, 'Phòng 102');
+    assert.equal(createRes.proposedDevice.name, 'Tủ lạnh');
+  } finally {
+    delete process.env.AI_PRIMARY_ENABLED;
+    delete process.env.AI_PRIMARY_API_KEY;
+  }
+});
+
+test('Room Power Toggle, Master Power Switch & Smart Room Command RBAC', async () => {
+  const db = createDatabase(':memory:', SEED);
+  const publishedSwitches = [];
+  const smartCommands = [];
+  const smartMap = new Map([
+    ['E2F398', { esp32Id: 'E2F398', online: true, mode: 'Manual', brightness: 60 }]
+  ]);
+
+  const mockMqttSync = {
+    publishSwitch(esp32Id, deviceId, isOn, gpioPin) {
+      publishedSwitches.push({ esp32Id, deviceId, isOn, gpioPin });
+      return true;
+    },
+    publishSmartCommand(esp32Id, cmd) {
+      smartCommands.push({ esp32Id, cmd });
+      const prev = smartMap.get(esp32Id) || { esp32Id, online: true, mode: 'Manual', brightness: 60 };
+      const next = {
+        ...prev,
+        ...(cmd.mode ? { mode: cmd.mode } : {}),
+        ...(cmd.brightness !== undefined ? { brightness: cmd.brightness } : {}),
+        ...(cmd.power !== undefined ? { mode: 'Manual', brightness: cmd.power ? 60 : 0 } : {})
+      };
+      smartMap.set(esp32Id, next);
+      return true;
+    },
+    setSmartPower(esp32Id, isOn) {
+      return this.publishSmartCommand(esp32Id, { power: isOn });
+    },
+    getSmartStatus(esp32Id) {
+      return smartMap.get(esp32Id) || null;
+    }
+  };
+
+  const app = createApp({ db, jwtSecret: 'test_secret', mqttSync: mockMqttSync });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    const adminLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.adminEmail, password: SEED.adminPassword }
+    });
+    const adminToken = adminLogin.data.token;
+
+    const userLogin = await api(baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.userEmail, password: SEED.userPassword }
+    });
+    const user101Token = userLogin.data.token;
+
+    // Attach ESP32 E2F398 to room-101
+    await api(baseUrl, '/api/rooms/room-101', {
+      method: 'PUT',
+      token: adminToken,
+      body: { esp32Id: 'E2F398' }
+    });
+
+    // Add a broken electronic asset in room-101 & an active one in room-102
+    await api(baseUrl, '/api/devices', {
+      method: 'POST',
+      token: adminToken,
+      body: { roomId: 'room-101', name: 'Quạt hỏng', category: 'Điện tử', gpioPin: 18, status: 'broken' }
+    });
+    await api(baseUrl, '/api/devices', {
+      method: 'POST',
+      token: adminToken,
+      body: { roomId: 'room-102', name: 'Đèn 102', category: 'Điện tử', gpioPin: 19, status: 'active' }
+    });
+
+    // Room-101 power ON: turns on active electronics (Đèn trần) + smart NeoPixel, skips broken
+    const powerOn101 = await api(baseUrl, '/api/rooms/room-101/power', {
+      method: 'POST',
+      token: adminToken,
+      body: { isOn: true }
+    });
+    assert.equal(powerOn101.status, 200);
+    assert.equal(powerOn101.data.updatedCount, 1);
+    assert.equal(smartCommands.at(-1).cmd.power, true);
+
+    // Master switch OFF: turns off both rooms + smart room
+    const masterOff = await api(baseUrl, '/api/rooms/power-all', {
+      method: 'POST',
+      token: adminToken,
+      body: { isOn: false }
+    });
+    assert.equal(masterOff.status, 200);
+    assert.equal(masterOff.data.isOn, false);
+    assert.equal(smartMap.get('E2F398').brightness, 0);
+
+    // Smart cmd: Tenant in room-101 allowed, Admin allowed, Tenant in room-102 denied
+    const tenantSmartCmd = await api(baseUrl, '/api/rooms/room-101/smart-cmd', {
+      method: 'POST',
+      token: user101Token,
+      body: { mode: 'auto2', targetLightPercent: 75, noPresenceOffSeconds: 30, noPresenceOffEnabled: true }
+    });
+    assert.equal(tenantSmartCmd.status, 200);
+    assert.equal(tenantSmartCmd.data.smartStatus.mode, 'auto2');
+
+    const deniedSmartCmd = await api(baseUrl, '/api/rooms/room-102/smart-cmd', {
+      method: 'POST',
+      token: user101Token,
+      body: { mode: 'manual', brightness: 50 }
+    });
+    assert.equal(deniedSmartCmd.status, 403);
+  } finally {
+    server.close();
+    db.close();
+  }
+});
+
+test('Chat (1-1 Admin/User, Room Group, Contacts Privacy, Moderation) & Announcements', async () => {
+  const ctx = await startTestServer();
+  try {
+    const adminLogin = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.adminEmail, password: SEED.adminPassword }
+    });
+    const adminToken = adminLogin.data.token;
+    const adminUid = adminLogin.data.user.uid;
+
+    const user101Login = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.userEmail, password: SEED.userPassword }
+    });
+    const user101Token = user101Login.data.token;
+    const user101Uid = user101Login.data.user.uid;
+
+    // Create a second tenant in room-102
+    const createTenant2 = await api(ctx.baseUrl, '/api/users', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        fullName: 'Cư dân 102',
+        email: 'tenant102@doan20.local',
+        password: 'password123',
+        phone: '0911222333',
+        roomId: 'room-102'
+      }
+    });
+    assert.equal(createTenant2.status, 201);
+    const tenant2Uid = createTenant2.data.user.uid;
+    const tenant2Login = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: 'tenant102@doan20.local', password: 'password123' }
+    });
+    const tenant2Token = tenant2Login.data.token;
+
+    // 1. Admin announcement with optional imageBase64; user cannot post/delete
+    const userPostNotif = await api(ctx.baseUrl, '/api/notifications', {
+      method: 'POST',
+      token: user101Token,
+      body: { title: 'Fake', message: 'Không hợp lệ' }
+    });
+    assert.equal(userPostNotif.status, 403);
+
+    const adminNotif = await api(ctx.baseUrl, '/api/notifications', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        targetScope: 'all',
+        category: 'general',
+        title: 'Thông báo bảo trì',
+        message: 'Sáng mai kiểm tra điện.',
+        imageBase64: 'data:image/jpeg;base64,/9j/4AAQ'
+      }
+    });
+    assert.equal(adminNotif.status, 201);
+    assert.equal(adminNotif.data.notification.imageBase64, 'data:image/jpeg;base64,/9j/4AAQ');
+
+    // 2. Contacts list hides email & phone
+    const userContacts = await api(ctx.baseUrl, '/api/chat/contacts', { token: user101Token });
+    assert.equal(userContacts.status, 200);
+    const contactTenant2 = userContacts.data.contacts.find((c) => c.uid === tenant2Uid);
+    assert.ok(contactTenant2);
+    assert.equal(contactTenant2.roomName, 'Phòng 102');
+    assert.equal(contactTenant2.email, undefined);
+    assert.equal(contactTenant2.phone, undefined);
+
+    // 3. Direct chat 1-1: user101 <-> tenant2, blocked from admin
+    const directRes = await api(ctx.baseUrl, '/api/chat/conversations/direct', {
+      method: 'POST',
+      token: user101Token,
+      body: { peerUid: tenant2Uid }
+    });
+    assert.equal(directRes.status, 200);
+    const directId = directRes.data.conversation.id;
+
+    const sendDirect = await api(ctx.baseUrl, `/api/chat/conversations/${directId}/messages`, {
+      method: 'POST',
+      token: user101Token,
+      body: { text: 'Chào bạn phòng 102!' }
+    });
+    assert.equal(sendDirect.status, 201);
+    const directMsgId = sendDirect.data.message.id;
+
+    // Unread summary for tenant2: 1 unread message + 1 unread notification
+    const unreadT2 = await api(ctx.baseUrl, '/api/chat/unread-summary', { token: tenant2Token });
+    assert.equal(unreadT2.status, 200);
+    assert.equal(unreadT2.data.unreadMessages, 1);
+    assert.equal(unreadT2.data.unreadNotifications, 1);
+    assert.equal(unreadT2.data.totalUnread, 2);
+
+    // Admin must NOT access private 1-1 chat between two tenants
+    const adminReadDirect = await api(ctx.baseUrl, `/api/chat/conversations/${directId}/messages`, {
+      token: adminToken
+    });
+    assert.equal(adminReadDirect.status, 403);
+
+    // Tenant2 reads direct chat -> unread messages becomes 0, cannot recall user101's message
+    const t2ReadDirect = await api(ctx.baseUrl, `/api/chat/conversations/${directId}/messages`, {
+      token: tenant2Token
+    });
+    assert.equal(t2ReadDirect.status, 200);
+    assert.equal(t2ReadDirect.data.messages.length, 1);
+
+    const t2RecallDenied = await api(ctx.baseUrl, `/api/chat/messages/${directMsgId}`, {
+      method: 'DELETE',
+      token: tenant2Token
+    });
+    assert.equal(t2RecallDenied.status, 403);
+
+    // Sender recalls own message
+    const u1RecallOk = await api(ctx.baseUrl, `/api/chat/messages/${directMsgId}`, {
+      method: 'DELETE',
+      token: user101Token
+    });
+    assert.equal(u1RecallOk.status, 200);
+
+    // 4. Direct chat 1-1: user101 <-> admin
+    const directAdminRes = await api(ctx.baseUrl, '/api/chat/conversations/direct', {
+      method: 'POST',
+      token: user101Token,
+      body: { peerUid: adminUid }
+    });
+    assert.equal(directAdminRes.status, 200);
+    const directAdminId = directAdminRes.data.conversation.id;
+    const sendToAdmin = await api(ctx.baseUrl, `/api/chat/conversations/${directAdminId}/messages`, {
+      method: 'POST',
+      token: user101Token,
+      body: { text: 'Anh ơi bóng đèn bị nhấp nháy', imageBase64: 'data:image/jpeg;base64,/9j/TEST' }
+    });
+    assert.equal(sendToAdmin.status, 201);
+
+    // 5. Room group chat: room:room-101 accessible to user101 & admin, forbidden to tenant2
+    const u1Convs = await api(ctx.baseUrl, '/api/chat/conversations', { token: user101Token });
+    assert.equal(u1Convs.status, 200);
+    assert.ok(u1Convs.data.conversations.some((c) => c.id === 'room:room-101'));
+    assert.ok(!u1Convs.data.conversations.some((c) => c.id === 'room:room-102'));
+
+    const t2Room101Blocked = await api(ctx.baseUrl, '/api/chat/conversations/room:room-101/messages', {
+      token: tenant2Token
+    });
+    assert.equal(t2Room101Blocked.status, 403);
+
+    const u1GroupMsg = await api(ctx.baseUrl, '/api/chat/conversations/room:room-101/messages', {
+      method: 'POST',
+      token: user101Token,
+      body: { text: 'Tin nhắn trong nhóm phòng 101' }
+    });
+    assert.equal(u1GroupMsg.status, 201);
+
+    // Admin can delete a message inside a room group chat
+    const adminDeleteGroupMsg = await api(
+      ctx.baseUrl,
+      `/api/chat/messages/${u1GroupMsg.data.message.id}`,
+      { method: 'DELETE', token: adminToken }
+    );
+    assert.equal(adminDeleteGroupMsg.status, 200);
+
+    // Move tenant2 to room-101 -> automatically gains access to room:room-101 and loses room:room-102
+    const moveRes = await api(ctx.baseUrl, '/api/rooms/room-101/assign-user', {
+      method: 'POST',
+      token: adminToken,
+      body: { userId: tenant2Uid }
+    });
+    assert.equal(moveRes.status, 200);
+
+    const t2Room101Allowed = await api(ctx.baseUrl, '/api/chat/conversations/room:room-101/messages', {
+      token: tenant2Token
+    });
+    assert.equal(t2Room101Allowed.status, 200);
+    assert.equal(t2Room101Allowed.data.messages[0].isDeleted, true);
+
+    const t2Room102Blocked = await api(ctx.baseUrl, '/api/chat/conversations/room:room-102/messages', {
+      token: tenant2Token
+    });
+    assert.equal(t2Room102Blocked.status, 403);
+    assert.ok(user101Uid);
+  } finally {
+    ctx.server.close();
+    ctx.db.close();
   }
 });

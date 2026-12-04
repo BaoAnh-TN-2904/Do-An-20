@@ -14,6 +14,7 @@ import com.example.doan20.admin.AdminDashboardActivity
 import com.example.doan20.auth.LoginActivity
 import com.example.doan20.databinding.ActivityMainBinding
 import com.example.doan20.model.DeviceModel
+import com.example.doan20.model.NotificationModel
 import com.example.doan20.model.RoomModel
 import com.example.doan20.model.UserModel
 import com.example.doan20.network.ApiClient
@@ -29,6 +30,9 @@ class MainActivity : AppCompatActivity() {
     var currentUser: UserModel? = null
     var currentRoom: RoomModel? = null
     val deviceList = mutableListOf<DeviceModel>()
+    val notificationList = mutableListOf<NotificationModel>()
+    var unreadNotificationCount: Int = 0
+    var unreadChatCount: Int = 0
 
     var filterStatus: String? = null   // null, "active", "broken"
     var filterCategory: String? = null // null hoặc tên hiển thị
@@ -44,8 +48,14 @@ class MainActivity : AppCompatActivity() {
 
     private val realtimeListener: (String, JSONObject) -> Unit = { eventType, _ ->
         when (eventType) {
-            "devices_changed", "rooms_changed", "users_changed" -> {
+            "devices_changed", "rooms_changed", "users_changed", "smart_room_updated" -> {
                 refreshUserAndDevices()
+            }
+            "notifications_changed" -> {
+                refreshNotifications()
+            }
+            "chat_message", "chat_message_deleted", "chat_unread_changed" -> {
+                refreshChatUnreadSummary()
             }
         }
     }
@@ -210,6 +220,55 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+
+        refreshNotifications()
+        refreshChatUnreadSummary()
+    }
+
+    fun refreshChatUnreadSummary() {
+        if (!SessionManager.isLoggedIn(this)) return
+        ApiClient.getChatUnreadSummary(
+            context = this,
+            onSuccess = { unreadMessages, unreadNotifs, _ ->
+                if (isFinishing || isDestroyed) return@getChatUnreadSummary
+                unreadChatCount = unreadMessages
+                unreadNotificationCount = unreadNotifs
+                notifyAllTabsUpdated()
+            },
+            onError = {}
+        )
+    }
+
+    fun refreshNotifications() {
+        if (!SessionManager.isLoggedIn(this)) return
+        ApiClient.getNotifications(
+            context = this,
+            onSuccess = { list, unread ->
+                if (isFinishing || isDestroyed) return@getNotifications
+                notificationList.clear()
+                notificationList.addAll(list)
+                unreadNotificationCount = unread
+                notifyAllTabsUpdated()
+            },
+            onError = {}
+        )
+    }
+
+    fun markNotificationAsRead(notificationId: String) {
+        val target = notificationList.find { it.id == notificationId }
+        if (target != null && !target.isRead) {
+            target.isRead = true
+            unreadNotificationCount = notificationList.count { !it.isRead }
+            notifyAllTabsUpdated()
+        }
+        ApiClient.markNotificationRead(this, notificationId)
+    }
+
+    fun markAllNotificationsAsRead() {
+        notificationList.forEach { it.isRead = true }
+        unreadNotificationCount = 0
+        notifyAllTabsUpdated()
+        ApiClient.markAllNotificationsRead(this)
     }
 
     fun joinRoomByCode(roomCode: String, onDone: () -> Unit, onFail: (String) -> Unit) {

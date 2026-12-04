@@ -8,7 +8,9 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.doan20.chat.ChatHubActivity
 import com.example.doan20.databinding.FragmentHomeBinding
+import com.example.doan20.utils.SmartRoomCardHelper
 
 class HomeFragment : Fragment(), MainActivity.DataRefreshable {
 
@@ -63,6 +65,21 @@ class HomeFragment : Fragment(), MainActivity.DataRefreshable {
     private fun setupListeners() {
         binding.btnUserAvatar.setOnClickListener {
             (activity as? MainActivity)?.switchTab(4)
+        }
+
+        binding.btnChat.setOnClickListener {
+            val main = activity as? MainActivity
+            val initialTab = if ((main?.unreadChatCount ?: 0) > 0 && (main?.unreadNotificationCount ?: 0) == 0) {
+                ChatHubActivity.TAB_PRIVATE_CHAT
+            } else if ((main?.unreadNotificationCount ?: 0) > 0) {
+                ChatHubActivity.TAB_ANNOUNCEMENTS
+            } else {
+                ChatHubActivity.TAB_PRIVATE_CHAT
+            }
+            val intent = Intent(requireContext(), ChatHubActivity::class.java).apply {
+                putExtra(ChatHubActivity.EXTRA_INITIAL_TAB, initialTab)
+            }
+            startActivity(intent)
         }
 
         binding.btnNotification.setOnClickListener {
@@ -156,8 +173,20 @@ class HomeFragment : Fragment(), MainActivity.DataRefreshable {
         binding.tvStatBrokenCount.text = broken.toString()
 
         recentAdapter.updateData(items.take(4))
+        SmartRoomCardHelper.bind(requireContext(), binding.smartRoomCard, main.currentRoom) { updatedSmart ->
+            if (updatedSmart != null && main.currentRoom != null) {
+                main.currentRoom = main.currentRoom?.copy(smartStatus = updatedSmart)
+                SmartRoomCardHelper.bind(requireContext(), binding.smartRoomCard, main.currentRoom)
+            }
+        }
         binding.viewNotifBadge.visibility =
-            if (items.isNotEmpty() && (broken > 0 || provisionFailed > 0)) View.VISIBLE else View.GONE
+            if (main.unreadNotificationCount > 0 || (items.isNotEmpty() && (broken > 0 || provisionFailed > 0))) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        binding.viewChatBadge.visibility =
+            if (main.unreadChatCount > 0 || main.unreadNotificationCount > 0) View.VISIBLE else View.GONE
     }
 
     override fun onDestroyView() {

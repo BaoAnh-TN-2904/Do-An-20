@@ -39,8 +39,14 @@ export function createWsHub(server, db, jwtSecret) {
    */
   function broadcast(event) {
     const payloadStr = JSON.stringify(event);
+    const recipientSet = Array.isArray(event.recipientUids) ? new Set(event.recipientUids) : null;
+
     for (const client of clients) {
       if (client.ws.readyState !== 1) continue;
+
+      if (recipientSet && !recipientSet.has(client.uid)) {
+        continue;
+      }
 
       if (event.targetUid && client.uid !== event.targetUid && client.role !== 'admin') {
         continue;

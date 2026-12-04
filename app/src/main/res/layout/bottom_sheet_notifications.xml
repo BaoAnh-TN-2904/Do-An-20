@@ -20,7 +20,7 @@
     <RelativeLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="16dp">
+        android:layout_marginBottom="14dp">
 
         <TextView
             android:layout_width="wrap_content"
@@ -31,6 +31,24 @@
             android:textColor="@color/text_primary"
             android:textSize="18sp"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnMarkAllRead"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_centerVertical="true"
+            android:layout_marginEnd="8dp"
+            android:layout_toStartOf="@id/btnCloseNotifications"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp"
+            android:text="Đọc tất cả"
+            android:textColor="@color/primary_blue"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <ImageView
             android:id="@+id/btnCloseNotifications"
@@ -48,11 +66,17 @@
     </RelativeLayout>
 
     <!-- Dynamic Notifications Container -->
-    <LinearLayout
-        android:id="@+id/layoutNotificationsContainer"
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/scrollNotifications"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        android:layout_height="wrap_content">
+
+        <LinearLayout
+            android:id="@+id/layoutNotificationsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </androidx.core.widget.NestedScrollView>
 
     <!-- Empty State -->
     <LinearLayout
@@ -85,7 +109,7 @@
             android:layout_marginTop="4dp"
             android:gravity="center"
             android:paddingHorizontal="16dp"
-            android:text="Khi đồ vật gặp sự cố hoặc cần bảo trì, thông báo sẽ hiển thị tại đây."
+            android:text="Thông báo từ chủ nhà hoặc cảnh báo thiết bị sẽ hiển thị tại đây."
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
     </LinearLayout>

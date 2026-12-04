@@ -48,15 +48,30 @@
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAdminChat"
+            style="@style/Widget.App.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="0dp"
+            android:text="Tin nhắn"
+            android:textColor="#2563EB"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="#BFDBFE" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnAdminAiStatus"
             style="@style/Widget.App.Button.Outlined"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginEnd="6dp"
             android:minWidth="0dp"
             android:paddingHorizontal="10dp"
             android:paddingVertical="0dp"
-            android:text="AI"
+            android:text="AI Chat"
             android:textColor="#2563EB"
             android:textSize="12sp"
             app:cornerRadius="10dp"
@@ -342,6 +357,50 @@
                 android:text="Có đồ hỏng" />
         </com.google.android.material.chip.ChipGroup>
     </HorizontalScrollView>
+
+    <!-- Master Power Switch Card -->
+    <LinearLayout
+        android:id="@+id/cardMasterPower"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_card_white"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Công tắc tổng toàn khu"
+                android:textColor="#17243B"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvMasterPowerMeta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:text="Tất cả phòng đang tắt điện"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/switchMasterPower"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:thumbTint="@color/switch_thumb_selector"
+            app:trackTint="@color/switch_track_selector" />
+    </LinearLayout>
 
     <!-- Section Header -->
     <LinearLayout

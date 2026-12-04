@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.doan20.R
 import com.example.doan20.auth.LoginActivity
+import com.example.doan20.chat.ChatConversationActivity
 import com.example.doan20.databinding.ActivityAdminRoomDetailBinding
 import com.example.doan20.model.DeviceModel
 import com.example.doan20.model.RoomModel
@@ -24,6 +25,7 @@ import com.example.doan20.network.SessionManager
 import com.example.doan20.user.AddItemActivity
 import com.example.doan20.user.ItemDetailActivity
 import com.example.doan20.utils.MqttManager
+import com.example.doan20.utils.SmartRoomCardHelper
 import com.example.doan20.utils.UiHelper
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.json.JSONObject
@@ -41,7 +43,7 @@ class AdminRoomDetailActivity : AppCompatActivity() {
 
     private val realtimeListener: (String, JSONObject) -> Unit = { eventType, _ ->
         when (eventType) {
-            "rooms_changed", "devices_changed", "users_changed" -> loadRoomDetail()
+            "rooms_changed", "devices_changed", "users_changed", "smart_room_updated" -> loadRoomDetail()
         }
     }
 
@@ -129,6 +131,29 @@ class AdminRoomDetailActivity : AppCompatActivity() {
     private fun setupListeners() {
         binding.ivBack.setOnClickListener { finish() }
 
+        binding.btnRoomGroupChat.setOnClickListener {
+            val room = currentRoom
+            val targetRoomId = room?.id ?: roomId
+            val targetTitle = "Nhóm ${room?.roomName ?: binding.tvHeaderRoomTitle.text}"
+            val subtitle = if (room != null) "${room.occupantCount} cư dân & Chủ nhà" else "Nhóm chat phòng"
+            val intent = Intent(this, ChatConversationActivity::class.java).apply {
+                putExtra(ChatConversationActivity.EXTRA_CONVERSATION_ID, "room:$targetRoomId")
+                putExtra(ChatConversationActivity.EXTRA_TITLE, targetTitle)
+                putExtra(ChatConversationActivity.EXTRA_SUBTITLE, subtitle)
+                putExtra(ChatConversationActivity.EXTRA_TYPE, "room")
+            }
+            startActivity(intent)
+        }
+
+        binding.btnRoomAiChat.setOnClickListener {
+            val room = currentRoom
+            val intent = Intent(this, AdminAiChatActivity::class.java).apply {
+                putExtra("ROOM_ID", room?.id ?: roomId)
+                putExtra("ROOM_NAME", room?.roomName ?: binding.tvHeaderRoomTitle.text.toString())
+            }
+            startActivity(intent)
+        }
+
         binding.btnAddRoomDevice.setOnClickListener {
             val room = currentRoom ?: return@setOnClickListener
             val intent = Intent(this, AddItemActivity::class.java).apply {
@@ -140,30 +165,6 @@ class AdminRoomDetailActivity : AppCompatActivity() {
         }
 
         binding.btnEditRoom.setOnClickListener { showEditRoomDialog() }
-
-        binding.btnTurnOffAllRoom.setOnClickListener {
-            val room = currentRoom ?: return@setOnClickListener
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Tắt toàn bộ điện ${room.roomName}?")
-                .setMessage("Thao tác này sẽ tắt tất cả thiết bị điện chung trong phòng và gửi lệnh MQTT OFF xuống ESP32.")
-                .setPositiveButton("Tắt hết") { _, _ ->
-                    ApiClient.turnOffAllRoomDevices(
-                        context = this,
-                        roomId = room.id,
-                        onSuccess = { count, mqttCount ->
-                            Toast.makeText(
-                                this,
-                                "Đã tắt $count thiết bị (MQTT gửi: $mqttCount)",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            loadRoomDetail()
-                        },
-                        onError = { err -> Toast.makeText(this, err.message, Toast.LENGTH_LONG).show() }
-                    )
-                }
-                .setNegativeButton("Hủy", null)
-                .show()
-        }
 
         binding.btnDeleteRoom.setOnClickListener {
             val room = currentRoom ?: return@setOnClickListener
@@ -234,6 +235,42 @@ class AdminRoomDetailActivity : AppCompatActivity() {
         binding.tvDetailTotalDevices.text = total.toString()
         binding.tvDetailActiveDevices.text = active.toString()
         binding.tvDetailBrokenDevices.text = broken.toString()
+
+        val onCount = roomDevices.count { it.isOn }
+        val smartBrightness = room.smartStatus?.brightness ?: 0
+        val anyOn = onCount > 0 || (room.smartStatus?.online == true && smartBrightness > 0)
+        binding.tvRoomPowerDetailSub.text = if (anyOn) {
+            "Đang bật $onCount thiết bị chung" + if (smartBrightness > 0) " · NeoPixel $smartBrightness%" else ""
+        } else {
+            "Tất cả thiết bị chung đang tắt"
+        }
+
+        binding.switchRoomPowerDetail.setOnCheckedChangeListener(null)
+        binding.switchRoomPowerDetail.isEnabled = total > 0 || room.smartStatus != null
+        binding.switchRoomPowerDetail.isChecked = anyOn
+        binding.switchRoomPowerDetail.setOnCheckedChangeListener { _, isChecked ->
+            ApiClient.setRoomPower(
+                context = this,
+                roomId = room.id,
+                isOn = isChecked,
+                onSuccess = { count, mqttCount ->
+                    val verb = if (isChecked) "Đã bật" else "Đã tắt"
+                    Toast.makeText(this, "$verb $count thiết bị (MQTT: $mqttCount)", Toast.LENGTH_SHORT).show()
+                    loadRoomDetail()
+                },
+                onError = { err ->
+                    Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
+                    loadRoomDetail()
+                }
+            )
+        }
+
+        SmartRoomCardHelper.bind(this, binding.smartRoomCard, room) { updatedSmart ->
+            if (updatedSmart != null) {
+                currentRoom = room.copy(smartStatus = updatedSmart)
+                bindRoom(currentRoom!!)
+            }
+        }
     }
 
     private fun renderOccupants(occupants: List<UserModel>) {
@@ -282,6 +319,19 @@ class AdminRoomDetailActivity : AppCompatActivity() {
             info.addView(tvName)
             info.addView(tvSub)
 
+            val btnChat = TextView(this).apply {
+                text = "Nhắn"
+                setTextColor(Color.parseColor("#2563EB"))
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                val pH = (10 * dp).toInt()
+                val pV = (6 * dp).toInt()
+                setPadding(pH, pV, pH, pV)
+                setOnClickListener {
+                    openDirectChatWithTenant(user)
+                }
+            }
+
             val btnRemove = TextView(this).apply {
                 text = "Gỡ"
                 setTextColor(Color.parseColor("#DC2626"))
@@ -296,9 +346,25 @@ class AdminRoomDetailActivity : AppCompatActivity() {
             }
 
             row.addView(info)
+            row.addView(btnChat)
             row.addView(btnRemove)
             binding.layoutOccupantsContainer.addView(row)
         }
+    }
+
+    private fun openDirectChatWithTenant(user: UserModel) {
+        ApiClient.openDirectChat(
+            context = this,
+            peerUid = user.uid,
+            onSuccess = { conv ->
+                if (!isFinishing && !isDestroyed) {
+                    ChatConversationActivity.launch(this, conv)
+                }
+            },
+            onError = { err ->
+                Toast.makeText(this, err.message, Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 
     private fun confirmRemoveOccupant(user: UserModel) {
@@ -332,28 +398,24 @@ class AdminRoomDetailActivity : AppCompatActivity() {
                     Toast.makeText(this, "Không có người thuê nào khả dụng để xếp thêm", Toast.LENGTH_SHORT).show()
                     return@getTenants
                 }
-                val labels = available.map {
-                    val current = if (it.roomName.isNotBlank()) "Đang ở: ${it.roomName}" else "Chờ xếp phòng"
-                    "${it.fullName} · $current"
-                }.toTypedArray()
-
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Xếp người thuê vào ${room.roomName}")
-                    .setItems(labels) { _, which ->
-                        val picked = available[which]
-                        ApiClient.assignUserToRoom(
-                            context = this,
-                            roomId = room.id,
-                            userId = picked.uid,
-                            onSuccess = {
-                                Toast.makeText(this, "Đã xếp ${picked.fullName} vào ${room.roomName}", Toast.LENGTH_SHORT).show()
-                                loadRoomDetail()
-                            },
-                            onError = { err -> Toast.makeText(this, err.message, Toast.LENGTH_LONG).show() }
-                        )
-                    }
-                    .setNegativeButton("Hủy", null)
-                    .show()
+                AdminPickerHelper.showTenantPickerSheet(
+                    context = this,
+                    title = "Xếp khách vào ${room.roomName}",
+                    subtitle = "Sĩ số hiện tại: ${room.occupantCount}/${room.capacity} người",
+                    tenants = available,
+                    actionLabel = "Chọn"
+                ) { picked ->
+                    ApiClient.assignUserToRoom(
+                        context = this,
+                        roomId = room.id,
+                        userId = picked.uid,
+                        onSuccess = {
+                            Toast.makeText(this, "Đã xếp ${picked.fullName} vào ${room.roomName}", Toast.LENGTH_SHORT).show()
+                            loadRoomDetail()
+                        },
+                        onError = { err -> Toast.makeText(this, err.message, Toast.LENGTH_LONG).show() }
+                    )
+                }
             },
             onError = { err -> Toast.makeText(this, err.message, Toast.LENGTH_SHORT).show() }
         )

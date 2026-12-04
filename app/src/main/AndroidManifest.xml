@@ -50,6 +50,10 @@
         <activity
             android:name=".admin.AdminRoomDetailActivity"
             android:exported="false" />
+        <activity
+            android:name=".admin.AdminAiChatActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- User -->
         <activity
@@ -65,6 +69,16 @@
         <activity
             android:name=".user.FilterActivity"
             android:exported="false" />
+
+        <!-- Chat & Announcements -->
+        <activity
+            android:name=".chat.ChatHubActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".chat.ChatConversationActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 
 </manifest>

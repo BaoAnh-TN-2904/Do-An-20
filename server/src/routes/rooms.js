@@ -12,8 +12,9 @@ import {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_ROOM_STATUSES = new Set(['empty', 'occupied', 'maintenance']);
+const VALID_SMART_MODES = new Set(['manual', 'auto', 'auto2']);
 
-function buildRoomSummary(db, roomRow) {
+function buildRoomSummary(db, roomRow, mqttSync = null) {
   const room = mapRoomRow(roomRow);
   const occupants = db.prepare(`
     SELECT uid, fullName, email, phone, role, roomId, moveInDate, userCode, createdAt
@@ -40,8 +41,56 @@ function buildRoomSummary(db, roomRow) {
     activeDevices: Number(stats?.activeDevices || 0),
     brokenDevices: Number(stats?.brokenDevices || 0),
     onDevices: Number(stats?.onDevices || 0),
-    occupants
+    occupants,
+    smartStatus: mqttSync?.getSmartStatus?.(room.esp32Id) || null
   };
+}
+
+function setRoomSharedPower(db, mqttSync, room, isOn) {
+  const nextVal = isOn ? 1 : 0;
+  // When turning ON, skip broken devices; when turning OFF, turn off all room electronics
+  const roomElectronics = isOn
+    ? db.prepare(`
+        SELECT id, gpioPin, isOn
+        FROM devices
+        WHERE roomId = ? AND ownerType = 'room' AND status = 'active'
+          AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
+      `).all(room.id)
+    : db.prepare(`
+        SELECT id, gpioPin, isOn
+        FROM devices
+        WHERE roomId = ? AND ownerType = 'room'
+          AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
+      `).all(room.id);
+
+  if (isOn) {
+    db.prepare(`
+      UPDATE devices
+      SET isOn = 1
+      WHERE roomId = ? AND ownerType = 'room' AND status = 'active'
+        AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
+    `).run(room.id);
+  } else {
+    db.prepare(`
+      UPDATE devices
+      SET isOn = 0
+      WHERE roomId = ? AND ownerType = 'room'
+    `).run(room.id);
+  }
+
+  let mqttSent = 0;
+  if (room.esp32Id) {
+    for (const dev of roomElectronics) {
+      if (mqttSync?.publishSwitch?.(room.esp32Id, dev.id, Boolean(nextVal), Number(dev.gpioPin || 0))) {
+        mqttSent++;
+      }
+    }
+    if (mqttSync?.setSmartPower?.(room.esp32Id, Boolean(nextVal))) {
+      mqttSent++;
+    }
+  }
+
+  return { updatedCount: roomElectronics.length, mqttSent };
 }
 
 function generateRoomCode(roomName) {
@@ -53,13 +102,67 @@ function generateRoomCode(roomName) {
 export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdmin }) {
   const router = express.Router();
 
-  // All room management endpoints are Admin-only
+  // POST /api/rooms/:id/smart-cmd — Accessible by Admin OR a tenant assigned to this room
+  router.post('/:id/smart-cmd', requireAuth, (req, res) => {
+    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.params.id);
+    if (!room) {
+      return res.status(404).json({ error: 'Không tìm thấy phòng.' });
+    }
+    if (req.user.role !== 'admin' && req.user.roomId !== room.id) {
+      return res.status(403).json({ error: 'Bạn không có quyền điều khiển phòng này.' });
+    }
+    if (!room.esp32Id) {
+      return res.status(400).json({ error: 'Phòng này chưa gắn mã ESP32.' });
+    }
+
+    const body = req.body || {};
+    const cmd = {};
+
+    if (body.mode !== undefined) {
+      const mode = String(body.mode).trim().toLowerCase();
+      if (!VALID_SMART_MODES.has(mode)) {
+        return res.status(400).json({ error: 'Chế độ đèn không hợp lệ (manual | auto | auto2).' });
+      }
+      cmd.mode = mode;
+    }
+    if (body.brightness !== undefined) {
+      cmd.brightness = Math.max(0, Math.min(100, Number.parseInt(body.brightness, 10) || 0));
+    }
+    if (body.targetLightPercent !== undefined) {
+      cmd.targetLightPercent = Math.max(0, Math.min(100, Number.parseInt(body.targetLightPercent, 10) || 0));
+    }
+    if (body.noPresenceOffSeconds !== undefined) {
+      cmd.noPresenceOffSeconds = Math.max(1, Math.min(3600, Number.parseInt(body.noPresenceOffSeconds, 10) || 10));
+    }
+    if (body.noPresenceOffEnabled !== undefined) {
+      cmd.noPresenceOffEnabled = Boolean(body.noPresenceOffEnabled);
+    }
+    if (body.nightAutoEnabled !== undefined) {
+      cmd.nightAutoEnabled = Boolean(body.nightAutoEnabled);
+    }
+    if (body.power !== undefined) {
+      cmd.power = Boolean(body.power);
+    }
+
+    if (Object.keys(cmd).length === 0) {
+      return res.status(400).json({ error: 'Không có tham số điều khiển hợp lệ.' });
+    }
+
+    const published = mqttSync?.publishSmartCommand?.(room.esp32Id, cmd) || false;
+    return res.json({
+      ok: true,
+      published,
+      smartStatus: mqttSync?.getSmartStatus?.(room.esp32Id) || null
+    });
+  });
+
+  // All remaining room management endpoints are Admin-only
   router.use(requireAuth, requireAdmin);
 
   // GET /api/rooms
   router.get('/', (_req, res) => {
     const rooms = db.prepare('SELECT * FROM rooms ORDER BY roomName ASC').all();
-    const summaries = rooms.map((r) => buildRoomSummary(db, r));
+    const summaries = rooms.map((r) => buildRoomSummary(db, r, mqttSync));
 
     const unassignedUsers = db.prepare(`
       SELECT uid, fullName, email, phone, role, roomId, moveInDate, userCode, createdAt
@@ -69,6 +172,30 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     `).all().map((u) => mapUserRow({ ...u, roomName: '', esp32Id: '' }));
 
     return res.json({ rooms: summaries, unassignedUsers });
+  });
+
+  // POST /api/rooms/power-all — Master Toggle Switch for all rooms
+  router.post('/power-all', (req, res) => {
+    const isOn = Boolean(req.body?.isOn);
+    const rooms = db.prepare('SELECT * FROM rooms').all();
+    let totalDevices = 0;
+    let totalMqttSent = 0;
+
+    for (const room of rooms) {
+      const { updatedCount, mqttSent } = setRoomSharedPower(db, mqttSync, room, isOn);
+      totalDevices += updatedCount;
+      totalMqttSent += mqttSent;
+    }
+
+    wsHub?.broadcast({ type: 'devices_changed' });
+    wsHub?.broadcast({ type: 'rooms_changed' });
+
+    return res.json({
+      isOn,
+      roomCount: rooms.length,
+      updatedCount: totalDevices,
+      mqttSent: totalMqttSent
+    });
   });
 
   // POST /api/rooms
@@ -107,7 +234,7 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
 
     const created = db.prepare('SELECT * FROM rooms WHERE id = ?').get(id);
     wsHub?.broadcast({ type: 'rooms_changed' });
-    return res.status(201).json({ room: buildRoomSummary(db, created) });
+    return res.status(201).json({ room: buildRoomSummary(db, created, mqttSync) });
   });
 
   // GET /api/rooms/:id — returns room info, occupants, and ONLY ownerType='room' devices
@@ -124,7 +251,7 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     `).all(roomRow.id).map(mapDeviceRow);
 
     return res.json({
-      room: buildRoomSummary(db, roomRow),
+      room: buildRoomSummary(db, roomRow, mqttSync),
       devices
     });
   });
@@ -178,7 +305,7 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     const updated = db.prepare('SELECT * FROM rooms WHERE id = ?').get(existing.id);
     wsHub?.broadcast({ type: 'rooms_changed', roomId: existing.id });
     wsHub?.broadcast({ type: 'users_changed' });
-    return res.json({ room: buildRoomSummary(db, updated) });
+    return res.json({ room: buildRoomSummary(db, updated, mqttSync) });
   });
 
   // DELETE /api/rooms/:id
@@ -188,7 +315,6 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
       return res.status(404).json({ error: 'Không tìm thấy phòng.' });
     }
 
-    // Detach tenants and clear roomId on personal items; delete room-owned assets
     db.prepare("UPDATE users SET roomId = '', moveInDate = 0 WHERE roomId = ?").run(existing.id);
     db.prepare("UPDATE devices SET roomId = '' WHERE roomId = ? AND ownerType = 'personal'").run(existing.id);
     db.prepare("DELETE FROM devices WHERE roomId = ? AND ownerType = 'room'").run(existing.id);
@@ -214,7 +340,7 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     }
 
     if (user.roomId === room.id) {
-      return res.json({ room: buildRoomSummary(db, room) });
+      return res.json({ room: buildRoomSummary(db, room, mqttSync) });
     }
 
     const { cnt } = db
@@ -238,7 +364,7 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     wsHub?.broadcast({ type: 'users_changed', targetUid: user.uid });
     wsHub?.broadcast({ type: 'devices_changed', targetUid: user.uid });
 
-    return res.json({ room: buildRoomSummary(db, updatedRoom) });
+    return res.json({ room: buildRoomSummary(db, updatedRoom, mqttSync) });
   });
 
   // POST /api/rooms/:id/remove-user
@@ -263,42 +389,44 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     wsHub?.broadcast({ type: 'users_changed', targetUid: user.uid });
     wsHub?.broadcast({ type: 'devices_changed', targetUid: user.uid });
 
-    return res.json({ room: buildRoomSummary(db, updatedRoom) });
+    return res.json({ room: buildRoomSummary(db, updatedRoom, mqttSync) });
   });
 
-  // POST /api/rooms/:id/turn-off-all — turn off all shared room electronics + publish MQTT OFF
+  // POST /api/rooms/:id/power — Room Toggle Switch (ON or OFF all shared electronics + smart NeoPixel)
+  router.post('/:id/power', (req, res) => {
+    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.params.id);
+    if (!room) {
+      return res.status(404).json({ error: 'Không tìm thấy phòng.' });
+    }
+
+    const isOn = Boolean(req.body?.isOn);
+    const { updatedCount, mqttSent } = setRoomSharedPower(db, mqttSync, room, isOn);
+
+    wsHub?.broadcast({ type: 'devices_changed', roomId: room.id });
+    wsHub?.broadcast({ type: 'rooms_changed', roomId: room.id });
+
+    return res.json({
+      isOn,
+      updatedCount,
+      mqttSent,
+      esp32Id: room.esp32Id || ''
+    });
+  });
+
+  // POST /api/rooms/:id/turn-off-all — legacy alias for power=false
   router.post('/:id/turn-off-all', (req, res) => {
     const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.params.id);
     if (!room) {
       return res.status(404).json({ error: 'Không tìm thấy phòng.' });
     }
 
-    const roomElectronics = db.prepare(`
-      SELECT id, gpioPin, isOn
-      FROM devices
-      WHERE roomId = ? AND ownerType = 'room' AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
-    `).all(room.id);
-
-    db.prepare(`
-      UPDATE devices
-      SET isOn = 0
-      WHERE roomId = ? AND ownerType = 'room'
-    `).run(room.id);
-
-    let mqttSent = 0;
-    if (room.esp32Id) {
-      for (const dev of roomElectronics) {
-        if (mqttSync?.publishSwitch(room.esp32Id, dev.id, false, Number(dev.gpioPin || 0))) {
-          mqttSent++;
-        }
-      }
-    }
+    const { updatedCount, mqttSent } = setRoomSharedPower(db, mqttSync, room, false);
 
     wsHub?.broadcast({ type: 'devices_changed', roomId: room.id });
     wsHub?.broadcast({ type: 'rooms_changed', roomId: room.id });
 
     return res.json({
-      turnedOffCount: roomElectronics.length,
+      turnedOffCount: updatedCount,
       mqttSent,
       esp32Id: room.esp32Id || ''
     });

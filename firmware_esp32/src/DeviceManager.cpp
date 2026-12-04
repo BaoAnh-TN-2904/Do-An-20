@@ -4,6 +4,17 @@
 DeviceManager::DeviceManager() {}
 
 int DeviceManager::getAutoButtonPin(int relayGpio) {
+#ifdef ROOM_SMART_SAMPLE
+    // Chỉ ghép nút bấm trên các chân còn trống không đụng phần cứng DACS
+    switch (relayGpio) {
+        case 18: return 4;
+        case 19: return 5;
+        case 23: return 13;
+        case 26: return 14;
+        case 27: return 15;
+        default: return -1;
+    }
+#else
     switch (relayGpio) {
         case 18: return 4;   // Đèn bàn học -> Nút GPIO 4
         case 23: return 5;   // Quạt bàn -> Nút GPIO 5
@@ -15,6 +26,7 @@ int DeviceManager::getAutoButtonPin(int relayGpio) {
         case 27: return 32;  // Thiết bị 8 -> Nút GPIO 32
         default: return -1;  // Không gán chung vào nút BOOT để tránh bật/tắt hàng loạt
     }
+#endif
 }
 
 void DeviceManager::init() {

@@ -38,6 +38,40 @@
             android:textSize="20sp"
             android:textStyle="bold" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRoomGroupChat"
+            style="@style/Widget.App.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="0dp"
+            android:text="Nhắn"
+            android:textColor="#2563EB"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="#BFDBFE" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnRoomAiChat"
+            style="@style/Widget.App.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="6dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="0dp"
+            android:text="AI"
+            android:textColor="#2563EB"
+            android:textSize="12sp"
+            app:cornerRadius="10dp"
+            app:strokeColor="#BFDBFE" />
+
         <LinearLayout
             android:id="@+id/btnAddRoomDevice"
             android:layout_width="wrap_content"
@@ -116,11 +150,53 @@
                     android:textStyle="bold"
                     tools:text="ESP32: Chưa liên kết · Trạng thái: Đang ở (1/2 người)" />
 
+                <!-- Room Power Switch Row -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_admin_search_bar"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="8dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Công tắc điện phòng"
+                            android:textColor="#17243B"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvRoomPowerDetailSub"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Bật/tắt toàn bộ thiết bị chung trong phòng"
+                            android:textColor="#64748B"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchRoomPowerDetail"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:thumbTint="@color/switch_thumb_selector"
+                        app:trackTint="@color/switch_track_selector" />
+                </LinearLayout>
+
                 <!-- Room Actions -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="10dp"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
@@ -128,8 +204,8 @@
                         style="@style/Widget.App.Button.Outlined"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginEnd="4dp"
-                        android:layout_weight="1.05"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:maxLines="1"
@@ -144,32 +220,12 @@
                         app:strokeColor="#BFDBFE" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTurnOffAllRoom"
-                        style="@style/Widget.App.Button.Outlined"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="4dp"
-                        android:layout_weight="1.25"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:maxLines="1"
-                        android:minWidth="0dp"
-                        android:minHeight="40dp"
-                        android:paddingHorizontal="8dp"
-                        android:paddingVertical="8dp"
-                        android:text="Tắt hết điện"
-                        android:textColor="#B45309"
-                        android:textSize="12sp"
-                        app:cornerRadius="10dp"
-                        app:strokeColor="#FDE68A" />
-
-                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnDeleteRoom"
                         style="@style/Widget.App.Button.Outlined"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:layout_weight="0.7"
+                        android:layout_marginStart="6dp"
+                        android:layout_weight="1"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:maxLines="1"
@@ -177,7 +233,7 @@
                         android:minHeight="40dp"
                         android:paddingHorizontal="8dp"
                         android:paddingVertical="8dp"
-                        android:text="Xóa"
+                        android:text="Xóa phòng"
                         android:textColor="#DC2626"
                         android:textSize="12sp"
                         app:cornerRadius="10dp"
@@ -272,6 +328,14 @@
                         android:textSize="11sp" />
                 </LinearLayout>
             </LinearLayout>
+
+            <!-- Smart Sample Room Card -->
+            <include
+                android:id="@+id/smartRoomCard"
+                layout="@layout/layout_smart_room_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" />
 
             <!-- Occupants Section -->
             <LinearLayout

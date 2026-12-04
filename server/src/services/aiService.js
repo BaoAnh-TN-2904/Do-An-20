@@ -260,27 +260,49 @@ export async function analyzeItemImage(rawImageBase64, fetchImpl = fetch) {
   };
 }
 
-function normalizeProposedDevice(raw) {
+function categoryKeyFromDisplay(categoryDisplay) {
+  if (categoryDisplay === 'Điện tử') return 'electronics';
+  if (categoryDisplay === 'Nội thất') return 'furniture';
+  if (categoryDisplay === 'Đồ dùng cá nhân') return 'personal_items';
+  return 'other';
+}
+
+function categoryDisplayFromKey(categoryKey) {
+  const key = String(categoryKey ?? '').trim().toLowerCase();
+  if (key === 'electronics' || key === 'electronic' || key === 'điện tử') return 'Điện tử';
+  if (key === 'furniture' || key === 'nội thất') return 'Nội thất';
+  if (key === 'personal_items' || key === 'đồ dùng cá nhân') return 'Đồ dùng cá nhân';
+  return 'Khác';
+}
+
+function normalizeProposedDevice(raw, fallbackDevice = null) {
   if (!raw || typeof raw !== 'object') return null;
   const device = raw.device && typeof raw.device === 'object' ? raw.device : raw;
-  const name = String(device.name ?? '').trim().slice(0, 120);
+
+  const fallbackName = fallbackDevice?.name || '';
+  const name = String(device.name ?? fallbackName).trim().slice(0, 120);
   if (!name) return null;
 
+  const rawCat = device.category !== undefined ? device.category : fallbackDevice?.category;
   const isElectronicRaw = Boolean(device.isElectronic) ||
-    String(device.category ?? '').toLowerCase().includes('điện');
-  const categoryDisplay = normalizeCategory(device.category, isElectronicRaw);
-  const categoryKey =
-    categoryDisplay === 'Điện tử' ? 'electronics'
-      : categoryDisplay === 'Nội thất' ? 'furniture'
-        : categoryDisplay === 'Đồ dùng cá nhân' ? 'personal_items'
-          : 'other';
+    String(rawCat ?? '').toLowerCase().includes('điện') ||
+    String(rawCat ?? '').toLowerCase().includes('electronic');
+  const categoryDisplay = normalizeCategory(rawCat, isElectronicRaw);
+  const categoryKey = categoryKeyFromDisplay(categoryDisplay);
 
+  const rawGpio = device.gpioPin !== undefined ? device.gpioPin : fallbackDevice?.gpioPin;
   const gpioPin = categoryKey === 'electronics'
-    ? Math.max(0, Number.parseInt(device.gpioPin ?? '0', 10) || 0)
+    ? Math.max(0, Number.parseInt(rawGpio ?? '0', 10) || 0)
     : 0;
-  const purchasePrice = String(device.purchasePrice ?? '0').replace(/[^0-9]/g, '') || '0';
-  const status = String(device.status ?? 'active').trim().toLowerCase() === 'broken' ? 'broken' : 'active';
-  const note = String(device.note ?? '').trim().slice(0, 300);
+
+  const rawPrice = device.purchasePrice !== undefined ? device.purchasePrice : fallbackDevice?.purchasePrice;
+  const purchasePrice = String(rawPrice ?? '0').replace(/[^0-9]/g, '') || '0';
+
+  const rawStatus = device.status !== undefined ? device.status : fallbackDevice?.status;
+  const status = String(rawStatus ?? 'active').trim().toLowerCase() === 'broken' ? 'broken' : 'active';
+
+  const rawNote = device.note !== undefined ? device.note : fallbackDevice?.note;
+  const note = String(rawNote ?? '').trim().slice(0, 300);
 
   return {
     name,
@@ -293,15 +315,146 @@ function normalizeProposedDevice(raw) {
   };
 }
 
-function extractChatReplyAndAction(rawText) {
+function findMatchingDevice(devices, deviceId, rawDevice, targetRoomId = '') {
+  const list = Array.isArray(devices) ? devices : [];
+  const idStr = String(deviceId ?? '').trim();
+  if (idStr) {
+    const byId = list.find((d) => d.id === idStr);
+    if (byId) return byId;
+  }
+  const scopedList = targetRoomId ? list.filter((d) => d.roomId === targetRoomId) : list;
+  const candidateName = String(rawDevice?.targetName || rawDevice?.name || '').trim().toLowerCase();
+  if (candidateName) {
+    const exact = scopedList.find((d) => String(d.name || '').trim().toLowerCase() === candidateName)
+      || list.find((d) => String(d.name || '').trim().toLowerCase() === candidateName);
+    if (exact) return exact;
+    return scopedList.find((d) => String(d.name || '').trim().toLowerCase().includes(candidateName))
+      || list.find((d) => String(d.name || '').trim().toLowerCase().includes(candidateName))
+      || null;
+  }
+  return null;
+}
+
+function findMatchingRoom(rooms, roomId, roomName, fallbackRoom = null) {
+  const list = Array.isArray(rooms) ? rooms : [];
+  const idStr = String(roomId ?? '').trim();
+  if (idStr) {
+    const byId = list.find((r) => r.id === idStr);
+    if (byId) return byId;
+  }
+  const nameStr = String(roomName ?? '').trim().toLowerCase();
+  if (nameStr) {
+    const exact = list.find((r) => String(r.roomName || '').trim().toLowerCase() === nameStr);
+    if (exact) return exact;
+    const partial = list.find((r) => String(r.roomName || '').trim().toLowerCase().includes(nameStr))
+      || list.find((r) => nameStr.includes(String(r.roomName || '').trim().toLowerCase()));
+    if (partial) return partial;
+  }
+  return fallbackRoom || null;
+}
+
+function findMatchingTenant(rooms, unassignedUsers, userId, userName) {
+  const allTenants = [];
+  for (const r of rooms || []) {
+    for (const u of r.occupants || []) {
+      allTenants.push({ ...u, roomName: r.roomName || u.roomName || '' });
+    }
+  }
+  for (const u of unassignedUsers || []) {
+    allTenants.push({ ...u, roomName: '' });
+  }
+
+  const idStr = String(userId ?? '').trim();
+  if (idStr) {
+    const byId = allTenants.find((u) => u.uid === idStr);
+    if (byId) return byId;
+  }
+  const nameStr = String(userName ?? '').trim().toLowerCase();
+  if (nameStr) {
+    const exact = allTenants.find((u) => String(u.fullName || '').trim().toLowerCase() === nameStr);
+    if (exact) return exact;
+    return allTenants.find((u) => String(u.fullName || '').trim().toLowerCase().includes(nameStr)) || null;
+  }
+  return null;
+}
+
+function normalizeProposedNotification(parsed, { rooms = [], unassignedUsers = [], focusedRoom = null } = {}) {
+  const raw = parsed?.notification && typeof parsed.notification === 'object'
+    ? parsed.notification
+    : parsed;
+  if (!raw || typeof raw !== 'object') return null;
+
+  const title = String(raw.title ?? '').trim().slice(0, 140);
+  const message = String(raw.message ?? raw.content ?? '').trim().slice(0, 2000);
+  if (!title || !message) return null;
+
+  const rawCategory = String(raw.category ?? 'general').trim().toLowerCase();
+  const category = ['rent', 'maintenance', 'general'].includes(rawCategory) ? rawCategory : 'general';
+
+  let rawScope = String(raw.targetScope ?? 'all').trim().toLowerCase();
+  if (!['all', 'room', 'user'].includes(rawScope)) {
+    rawScope = 'all';
+  }
+
+  let targetRoomId = '';
+  let targetRoomName = '';
+  let targetUserId = '';
+  let targetUserName = '';
+  let targetLabel = 'Toàn khu trọ';
+
+  if (rawScope === 'user') {
+    const tenant = findMatchingTenant(rooms, unassignedUsers, raw.targetUserId, raw.targetUserName);
+    if (tenant) {
+      targetUserId = tenant.uid;
+      targetUserName = tenant.fullName;
+      targetLabel = tenant.roomName ? `${tenant.fullName} (${tenant.roomName})` : tenant.fullName;
+    } else {
+      const roomFallback = findMatchingRoom(rooms, raw.targetRoomId, raw.targetRoomName, focusedRoom);
+      if (roomFallback) {
+        rawScope = 'room';
+        targetRoomId = roomFallback.id;
+        targetRoomName = roomFallback.roomName;
+        targetLabel = roomFallback.roomName;
+      } else {
+        rawScope = 'all';
+      }
+    }
+  } else if (rawScope === 'room') {
+    const matchedRoom = findMatchingRoom(rooms, raw.targetRoomId, raw.targetRoomName, focusedRoom);
+    if (matchedRoom) {
+      targetRoomId = matchedRoom.id;
+      targetRoomName = matchedRoom.roomName;
+      targetLabel = matchedRoom.roomName;
+    } else {
+      rawScope = 'all';
+    }
+  }
+
+  return {
+    targetScope: rawScope,
+    targetRoomId,
+    targetRoomName,
+    targetUserId,
+    targetUserName,
+    targetLabel,
+    category,
+    title,
+    message
+  };
+}
+
+function extractChatReplyAndAction(rawText, user, devices, { rooms = [], unassignedUsers = [], focusedRoom = null } = {}) {
   const full = String(rawText ?? '').trim();
   const match = full.match(/<ACTION_JSON>\s*([\s\S]*?)\s*<\/ACTION_JSON>/i);
   if (!match) {
-    return { reply: full, proposedDevice: null };
+    return { reply: full, proposedAction: null, proposedDevice: null, proposedNotification: null };
   }
 
-  const reply = full.replace(match[0], '').trim();
-  let proposedDevice = null;
+  let reply = full.replace(match[0], '').trim();
+  let proposedAction = null;
+  let proposedNotification = null;
+  const roomById = new Map((rooms || []).map((r) => [r.id, r]));
+
   try {
     const cleanedJson = match[1]
       .replace(/^```json\s*/i, '')
@@ -309,47 +462,162 @@ function extractChatReplyAndAction(rawText) {
       .replace(/```$/i, '')
       .trim();
     const parsed = JSON.parse(cleanedJson);
-    if (!parsed.type || String(parsed.type).toUpperCase() === 'CREATE_DEVICE') {
-      proposedDevice = normalizeProposedDevice(parsed);
+    const actionType = String(parsed.type || 'CREATE_DEVICE').trim().toUpperCase();
+
+    if (actionType === 'SEND_NOTIFICATION') {
+      if (user?.role !== 'admin') {
+        reply = reply || 'Chỉ Chủ nhà (Admin) mới có quyền soạn và gửi thông báo tới khách thuê.';
+      } else {
+        proposedNotification = normalizeProposedNotification(parsed, { rooms, unassignedUsers, focusedRoom });
+        if (proposedNotification) {
+          proposedAction = {
+            type: 'SEND_NOTIFICATION',
+            targetDeviceId: '',
+            previousName: '',
+            ownerType: 'room',
+            roomId: proposedNotification.targetRoomId,
+            roomName: proposedNotification.targetRoomName,
+            esp32Id: '',
+            notification: proposedNotification
+          };
+        }
+      }
+    } else if (actionType === 'CREATE_DEVICE') {
+      const device = normalizeProposedDevice(parsed);
+      if (device) {
+        const matchedRoom = user?.role === 'admin'
+          ? findMatchingRoom(rooms, parsed.roomId || parsed.device?.roomId, parsed.roomName || parsed.device?.roomName, focusedRoom)
+          : null;
+        proposedAction = {
+          type: 'CREATE_DEVICE',
+          targetDeviceId: '',
+          previousName: '',
+          ownerType: user?.role === 'admin' ? 'room' : 'personal',
+          roomId: matchedRoom?.id || '',
+          roomName: matchedRoom?.roomName || '',
+          esp32Id: matchedRoom?.esp32Id || '',
+          device
+        };
+      }
+    } else if (actionType === 'UPDATE_DEVICE' || actionType === 'UPDATE_STATUS') {
+      const requestedRoom = user?.role === 'admin'
+        ? findMatchingRoom(rooms, parsed.roomId || parsed.device?.roomId, parsed.roomName || parsed.device?.roomName, focusedRoom)
+        : null;
+      const target = findMatchingDevice(devices, parsed.deviceId, parsed.device || parsed, requestedRoom?.id || '');
+      if (!target) {
+        reply = reply || 'Mình không tìm thấy vật dụng phù hợp trong danh sách hiện tại để chỉnh sửa.';
+      } else {
+        const merged = normalizeProposedDevice(parsed, target);
+        const isTenantOnRoomAsset = user?.role !== 'admin' && target.ownerType === 'room';
+        const targetRoom = roomById.get(target.roomId);
+
+        if (isTenantOnRoomAsset) {
+          const targetPrice = String(target.purchasePrice ?? '0').replace(/[^0-9]/g, '') || '0';
+          const changedRootFields =
+            merged.name !== target.name ||
+            merged.category !== categoryKeyFromDisplay(categoryDisplayFromKey(target.category)) ||
+            merged.purchasePrice !== targetPrice ||
+            merged.gpioPin !== Number(target.gpioPin || 0);
+
+          if (changedRootFields) {
+            reply = `Bạn không có quyền sửa thông tin gốc của tài sản phòng "${target.name}" (chỉ Chủ nhà mới sửa được, bạn chỉ có thể báo hỏng hoặc sửa đồ cá nhân của mình).`;
+          } else {
+            proposedAction = {
+              type: 'UPDATE_STATUS',
+              targetDeviceId: target.id,
+              previousName: target.name,
+              ownerType: 'room',
+              roomId: target.roomId || '',
+              roomName: targetRoom?.roomName || '',
+              esp32Id: targetRoom?.esp32Id || '',
+              device: {
+                name: target.name,
+                category: target.category,
+                categoryDisplay: categoryDisplayFromKey(target.category),
+                purchasePrice: targetPrice,
+                gpioPin: Number(target.gpioPin || 0),
+                status: merged.status,
+                note: merged.note
+              }
+            };
+          }
+        } else if (user?.role === 'admin' && target.ownerType === 'personal') {
+          reply = 'Chủ nhà không được chỉnh sửa đồ cá nhân của người thuê.';
+        } else if (merged) {
+          proposedAction = {
+            type: 'UPDATE_DEVICE',
+            targetDeviceId: target.id,
+            previousName: target.name,
+            ownerType: target.ownerType,
+            roomId: target.roomId || '',
+            roomName: targetRoom?.roomName || '',
+            esp32Id: targetRoom?.esp32Id || '',
+            device: merged
+          };
+        }
+      }
+    } else if (actionType === 'DELETE_DEVICE') {
+      const requestedRoom = user?.role === 'admin'
+        ? findMatchingRoom(rooms, parsed.roomId || parsed.device?.roomId, parsed.roomName || parsed.device?.roomName, focusedRoom)
+        : null;
+      const target = findMatchingDevice(devices, parsed.deviceId, parsed.device || parsed, requestedRoom?.id || '');
+      if (!target) {
+        reply = reply || 'Mình không tìm thấy vật dụng phù hợp trong danh sách hiện tại để xóa.';
+      } else if (user?.role !== 'admin' && target.ownerType === 'room') {
+        reply = `Bạn không thể xóa tài sản chung của phòng "${target.name}" do chủ nhà bàn giao.`;
+      } else if (user?.role === 'admin' && target.ownerType === 'personal') {
+        reply = 'Chủ nhà không được xóa đồ cá nhân của người thuê.';
+      } else {
+        const targetPrice = String(target.purchasePrice ?? '0').replace(/[^0-9]/g, '') || '0';
+        const targetRoom = roomById.get(target.roomId);
+        proposedAction = {
+          type: 'DELETE_DEVICE',
+          targetDeviceId: target.id,
+          previousName: target.name,
+          ownerType: target.ownerType,
+          roomId: target.roomId || '',
+          roomName: targetRoom?.roomName || '',
+          esp32Id: targetRoom?.esp32Id || '',
+          device: {
+            name: target.name,
+            category: target.category,
+            categoryDisplay: categoryDisplayFromKey(target.category),
+            purchasePrice: targetPrice,
+            gpioPin: Number(target.gpioPin || 0),
+            status: target.status === 'broken' ? 'broken' : 'active',
+            note: target.note || ''
+          }
+        };
+      }
     }
   } catch {
-    proposedDevice = null;
+    proposedAction = null;
+    proposedNotification = null;
   }
 
+  const fallbackReply = proposedNotification
+    ? `Mình đã soạn sẵn thông báo "${proposedNotification.title}" gửi tới ${proposedNotification.targetLabel}. Bạn kiểm tra rồi bấm Gửi nhé.`
+    : proposedAction
+      ? proposedAction.type === 'DELETE_DEVICE'
+        ? `Mình đã chuẩn bị yêu cầu xóa "${proposedAction.device.name}". Bạn kiểm tra và xác nhận nhé.`
+        : proposedAction.type === 'UPDATE_DEVICE' || proposedAction.type === 'UPDATE_STATUS'
+          ? `Mình đã chuẩn bị cập nhật cho "${proposedAction.device.name}". Bạn kiểm tra và xác nhận nhé.`
+          : `Mình đã chuẩn bị thông tin "${proposedAction.device.name}". Bạn kiểm tra và bấm Xác nhận thêm nhé.`
+      : full;
+
   return {
-    reply: reply || (proposedDevice ? `Mình đã chuẩn bị thông tin "${proposedDevice.name}". Bạn kiểm tra và bấm Xác nhận thêm nhé.` : full),
-    proposedDevice
+    reply: reply || fallbackReply,
+    proposedAction,
+    proposedDevice: proposedAction?.type === 'CREATE_DEVICE' ? proposedAction.device : null,
+    proposedNotification
   };
 }
 
-/**
- * Context-injected Q&A assistant scoped strictly to the authenticated user's room & authorized devices.
- */
-export async function chatWithRoomContext({ user, room, devices, message, history = [] }, fetchImpl = fetch) {
-  const question = String(message ?? '').trim();
-  if (!question) {
-    const err = new Error('Vui lòng nhập câu hỏi cho trợ lý AI.');
-    err.statusCode = 400;
-    err.code = 'EMPTY_MESSAGE';
-    throw err;
-  }
-
-  // Strip imageBase64 to keep context compact & within free-tier token limits
-  const compactDevices = (devices || []).map((d) => ({
-    name: d.name,
-    category: d.category,
-    ownerType: d.ownerType === 'room' ? 'Tài sản phòng' : 'Đồ cá nhân',
-    status: d.status === 'broken' ? 'Hỏng' : 'Hoạt động',
-    isOn: Boolean(d.isOn),
-    gpioPin: Number(d.gpioPin || 0),
-    purchasePrice: Number(String(d.purchasePrice || '0').replace(/[^0-9]/g, '') || 0),
-    note: d.note || ''
-  }));
-
+function buildTenantSystemInstruction({ user, room, compactDevices }) {
   const contextPayload = {
     user: {
       fullName: user.fullName,
-      role: user.role === 'admin' ? 'Chủ nhà (admin)' : 'Người thuê (user)'
+      role: 'Người thuê (user)'
     },
     room: room
       ? {
@@ -365,19 +633,149 @@ export async function chatWithRoomContext({ user, room, devices, message, histor
     items: compactDevices
   };
 
-  const systemInstruction = `Bạn là Trợ lý ảo Gọn Phòng của ứng dụng quản lý phòng trọ Gọn Phòng (Do-An-20).
+  return `Bạn là Trợ lý ảo Gọn Phòng của ứng dụng quản lý phòng trọ Gọn Phòng (Do-An-20).
 Hãy trả lời tự nhiên bằng tiếng Việt dựa trên dữ liệu JSON hiện tại dưới đây (không bịa đặt thiết bị không có trong danh sách).
 
-Nếu người dùng yêu cầu THÊM một vật dụng/thiết bị mới (và đã nêu rõ tên vật dụng), hãy trả lời ngắn gọn kèm ĐÚNG 1 khối <ACTION_JSON> ở cuối câu trả lời theo mẫu:
+Khi người dùng yêu cầu THÊM, CHỈNH SỬA hoặc XÓA vật dụng/thiết bị, hãy trả lời ngắn gọn kèm ĐÚNG 1 khối <ACTION_JSON> ở cuối câu trả lời theo một trong 3 mẫu sau:
+1) Thêm mới:
 <ACTION_JSON>{"type":"CREATE_DEVICE","device":{"name":"Tên vật dụng","category":"Nội thất | Điện tử | Đồ dùng cá nhân | Khác","purchasePrice":"0","gpioPin":0,"status":"active","note":""}}</ACTION_JSON>
-Quy ước cho ACTION_JSON:
-- Chỉ tạo ACTION_JSON khi người dùng muốn thêm vật dụng mới và đã có tên vật dụng cụ thể (nếu chưa có tên thì hỏi lại tên, không xuất ACTION_JSON).
-- Nếu không nói giá -> purchasePrice là "0" (chỉ ghi số VNĐ, vd "350000" cho 350k).
-- Nếu không nói chân GPIO -> gpioPin là 0 (chỉ đồ Điện tử mới có gpioPin > 0).
-- Nếu câu hỏi chỉ là hỏi đáp bình thường -> KHÔNG xuất thẻ <ACTION_JSON>.
+2) Chỉnh sửa (phải dùng đúng "id" của vật dụng trong danh sách items; chỉ sửa những trường người dùng muốn đổi, các trường khác giữ nguyên theo item gốc):
+<ACTION_JSON>{"type":"UPDATE_DEVICE","deviceId":"id_vat_dung","device":{"name":"...","category":"Nội thất | Điện tử | Đồ dùng cá nhân | Khác","purchasePrice":"0","gpioPin":0,"status":"active","note":""}}</ACTION_JSON>
+3) Xóa (phải dùng đúng "id" của vật dụng trong danh sách items):
+<ACTION_JSON>{"type":"DELETE_DEVICE","deviceId":"id_vat_dung"}</ACTION_JSON>
+
+Quy ước & Phân quyền:
+- Với người thuê (user): chỉ được Sửa/Xóa đồ có ownerTypeKey="personal". Với tài sản chung của phòng (ownerTypeKey="room"), user KHÔNG được xóa hay sửa tên/giá/GPIO, chỉ có thể đổi status ("broken"/"active") và note để báo hỏng.
+- Nếu không nói giá khi thêm mới -> purchasePrice là "0" (chỉ ghi số VNĐ, vd "350000" cho 350k).
+- Nếu không nói chân GPIO khi thêm mới -> gpioPin là 0 (chỉ đồ Điện tử mới có gpioPin > 0).
+- Nếu câu hỏi chỉ là hỏi đáp bình thường hoặc không tìm thấy vật dụng -> KHÔNG xuất thẻ <ACTION_JSON>.
 
 Dữ liệu hiện tại:
 ${JSON.stringify(contextPayload)}`;
+}
+
+function buildAdminSystemInstruction({ user, focusedRoom, rooms, unassignedUsers, compactDevices }) {
+  const compactRooms = (rooms || []).map((r) => {
+    const roomDevices = compactDevices.filter((d) => d.roomId === r.id);
+    const roomTenants = (r.occupants || []).map((u) => ({
+      uid: u.uid,
+      fullName: u.fullName,
+      phone: u.phone || '',
+      userCode: u.userCode || ''
+    }));
+    return {
+      id: r.id,
+      roomName: r.roomName,
+      floor: r.floor || '',
+      price: Number(r.price || 0),
+      capacity: Number(r.capacity || 2),
+      status: r.status,
+      esp32Id: r.esp32Id || 'Chưa gắn',
+      occupantCount: roomTenants.length,
+      occupants: roomTenants,
+      totalRoomAssets: roomDevices.length,
+      brokenCount: roomDevices.filter((d) => d.status === 'Hỏng').length,
+      onCount: roomDevices.filter((d) => d.isOn).length,
+      smartTelemetry: r.smartStatus
+        ? {
+            online: r.smartStatus.online,
+            mode: r.smartStatus.mode,
+            brightness: r.smartStatus.brightness,
+            presenceDetected: r.smartStatus.presenceDetected,
+            ldrInDoorPercent: r.smartStatus.ldrInDoorPercent,
+            ldrOutDoorPercent: r.smartStatus.ldrOutDoorPercent
+          }
+        : null
+    };
+  });
+
+  const compactUnassigned = (unassignedUsers || []).map((u) => ({
+    uid: u.uid,
+    fullName: u.fullName,
+    phone: u.phone || '',
+    userCode: u.userCode || ''
+  }));
+
+  const contextPayload = {
+    user: {
+      fullName: user.fullName,
+      role: 'Chủ nhà (admin)'
+    },
+    focusedRoom: focusedRoom
+      ? { id: focusedRoom.id, roomName: focusedRoom.roomName, floor: focusedRoom.floor || '', price: Number(focusedRoom.price || 0) }
+      : null,
+    totalRooms: compactRooms.length,
+    rooms: compactRooms,
+    unassignedTenants: compactUnassigned,
+    totalRoomAssets: compactDevices.length,
+    items: compactDevices
+  };
+
+  return `Bạn là Trợ lý AI Chủ nhà (Admin) của ứng dụng quản lý khu trọ Gọn Phòng (Do-An-20).
+Hãy trả lời chính xác, súc tích bằng tiếng Việt dựa trên dữ liệu JSON toàn khu trọ dưới đây (tuyệt đối không bịa đặt phòng, người thuê hay thiết bị không có trong danh sách; lưu ý dữ liệu chỉ chứa tài sản chung của phòng, không có đồ cá nhân của khách thuê).
+
+Khi Chủ nhà yêu cầu SOẠN THÔNG BÁO cho khách thuê, hoặc THÊM / SỬA / XÓA tài sản chung của phòng, hãy trả lời ngắn gọn kèm ĐÚNG 1 khối <ACTION_JSON> ở cuối câu trả lời theo một trong 4 mẫu sau:
+1) Soạn / Gửi thông báo cho khách thuê:
+<ACTION_JSON>{"type":"SEND_NOTIFICATION","notification":{"targetScope":"all | room | user","targetRoomId":"","targetRoomName":"","targetUserId":"","targetUserName":"","category":"rent | maintenance | general","title":"Tiêu đề ngắn gọn","message":"Nội dung thông báo lịch sự, rõ ràng, có số liệu thật nếu có"}}</ACTION_JSON>
+2) Thêm tài sản chung cho phòng (nêu rõ roomId/roomName lấy từ rooms hoặc focusedRoom):
+<ACTION_JSON>{"type":"CREATE_DEVICE","roomId":"id_phong","roomName":"Tên phòng","device":{"name":"Tên vật dụng","category":"Nội thất | Điện tử | Đồ dùng cá nhân | Khác","purchasePrice":"0","gpioPin":0,"status":"active","note":""}}</ACTION_JSON>
+3) Chỉnh sửa tài sản chung (phải dùng đúng "id" của vật dụng trong items):
+<ACTION_JSON>{"type":"UPDATE_DEVICE","deviceId":"id_vat_dung","device":{"name":"...","category":"Nội thất | Điện tử | Đồ dùng cá nhân | Khác","purchasePrice":"0","gpioPin":0,"status":"active","note":""}}</ACTION_JSON>
+4) Xóa tài sản chung (phải dùng đúng "id" của vật dụng trong items):
+<ACTION_JSON>{"type":"DELETE_DEVICE","deviceId":"id_vat_dung"}</ACTION_JSON>
+
+Quy ước:
+- Với SEND_NOTIFICATION:
+  - Gửi toàn khu trọ -> targetScope="all".
+  - Gửi 1 phòng -> targetScope="room", điền đúng targetRoomId và targetRoomName từ danh sách rooms (nếu đang có focusedRoom và chủ nhà không nói phòng khác thì dùng focusedRoom).
+  - Gửi 1 khách thuê cụ thể -> targetScope="user", điền đúng targetUserId (uid) và targetUserName từ occupants hoặc unassignedTenants.
+  - category là "rent" (nhắc tiền phòng/điện nước), "maintenance" (sửa chữa/bảo trì/đồ hỏng), hoặc "general" (thông báo chung).
+- Với CREATE_DEVICE: nếu không nói giá -> purchasePrice là "0"; nếu không nói GPIO -> gpioPin là 0.
+- Nếu chỉ là câu hỏi tổng hợp/thống kê/tra cứu bình thường -> KHÔNG xuất thẻ <ACTION_JSON>.
+
+Dữ liệu hiện tại toàn khu trọ:
+${JSON.stringify(contextPayload)}`;
+}
+
+/**
+ * Context-injected Q&A assistant scoped strictly to RBAC rules:
+ * - user: their room + own personal items + shared room items
+ * - admin: all rooms, occupants/unassigned tenants, and room-owned assets (never personal items)
+ */
+export async function chatWithRoomContext(
+  { user, room, rooms = [], unassignedUsers = [], devices, message, history = [] },
+  fetchImpl = fetch
+) {
+  const question = String(message ?? '').trim();
+  if (!question) {
+    const err = new Error('Vui lòng nhập câu hỏi cho trợ lý AI.');
+    err.statusCode = 400;
+    err.code = 'EMPTY_MESSAGE';
+    throw err;
+  }
+
+  const roomById = new Map((rooms || []).map((r) => [r.id, r]));
+
+  // Strip imageBase64 to keep context compact & within free-tier token limits
+  const compactDevices = (devices || []).map((d) => ({
+    id: d.id,
+    roomId: d.roomId || '',
+    roomName: roomById.get(d.roomId)?.roomName || (room && room.id === d.roomId ? room.roomName : ''),
+    name: d.name,
+    category: d.category,
+    ownerType: d.ownerType === 'room' ? 'Tài sản phòng' : 'Đồ cá nhân',
+    ownerTypeKey: d.ownerType === 'room' ? 'room' : 'personal',
+    status: d.status === 'broken' ? 'Hỏng' : 'Hoạt động',
+    isOn: Boolean(d.isOn),
+    gpioPin: Number(d.gpioPin || 0),
+    purchasePrice: Number(String(d.purchasePrice || '0').replace(/[^0-9]/g, '') || 0),
+    note: d.note || ''
+  }));
+
+  const isAdmin = user?.role === 'admin';
+  const systemInstruction = isAdmin
+    ? buildAdminSystemInstruction({ user, focusedRoom: room, rooms, unassignedUsers, compactDevices })
+    : buildTenantSystemInstruction({ user, room, compactDevices });
 
   const recentHistory = Array.isArray(history)
     ? history
@@ -418,13 +816,20 @@ ${JSON.stringify(contextPayload)}`;
     return callOpenAiTextOrVision(provider, { messages, maxTokens: 1024 }, timeoutMs, f);
   }, fetchImpl);
 
-  const { reply, proposedDevice } = extractChatReplyAndAction(outcome.value);
+  const { reply, proposedAction, proposedDevice, proposedNotification } = extractChatReplyAndAction(
+    outcome.value,
+    user,
+    devices,
+    { rooms, unassignedUsers, focusedRoom: room }
+  );
 
   return {
     providerId: outcome.providerId,
     providerName: outcome.providerName,
     model: outcome.model,
     reply,
-    proposedDevice
+    proposedAction,
+    proposedDevice,
+    proposedNotification
   };
 }

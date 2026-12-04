@@ -4,6 +4,11 @@
 #include "NetworkManager.h"
 #include "MqttService.h"
 
+#ifdef ROOM_SMART_SAMPLE
+#include "SmartRoomController.h"
+SmartRoomController smartRoom;
+#endif
+
 // =============================================================================
 // KHỞI TẠO CÁC ĐỐI TƯỢNG (OOP CONTROLLERS)
 // =============================================================================
@@ -16,19 +21,31 @@ void setup() {
     delay(500);
 
     Serial.println("\n=======================================================");
-    Serial.println("  HỆ THỐNG GỌN PHÒNG - ESP32 IOT OOP ARCHITECTURE      ");
+#ifdef ROOM_SMART_SAMPLE
+    Serial.println("  HỆ THỐNG GỌN PHÒNG - ESP32 PHÒNG MẪU THÔNG MINH       ");
+#else
+    Serial.println("  HỆ THỐNG GỌN PHÒNG - ESP32 IOT OOP ARCHITECTURE       ");
+#endif
     Serial.println("=======================================================");
 
-    // 1. Khởi tạo danh sách thiết bị và chân phần cứng
+    // 1. Khởi tạo danh sách thiết bị Relay và chân phần cứng
     deviceManager.init();
 
     // 2. Kết nối WiFi
     networkManager.setup(Config::WIFI_SSID, Config::WIFI_PASSWORD);
 
-    // 3. Khởi tạo MQTT Service (tự động dùng mã MAC/Chip ID của ESP32)
+    // 3. Khởi tạo MQTT Service (tự động dùng 6 ký tự cuối MAC của ESP32)
     mqttService.setup(Config::MQTT_BROKER, Config::MQTT_PORT, Config::TOPIC_ROOT);
 
-    // 4. Đăng ký sự kiện: Sau khi MQTT kết nối & nhận hết gói chờ -> chỉ gửi trạng thái các thiết bị cần đồng bộ
+#ifdef ROOM_SMART_SAMPLE
+    // 3b. Khởi tạo bộ điều khiển cảm biến + NeoPixel + LCD phòng mẫu
+    smartRoom.begin(&mqttService);
+    mqttService.setSmartCommandCallback([](const byte* payload, unsigned int length) {
+        smartRoom.handleMqttCommand(payload, length);
+    });
+#endif
+
+    // 4. Sau khi MQTT kết nối & nhận hết gói chờ -> đồng bộ trạng thái
     mqttService.setOnConnectedCallback([](bool isFirstBoot) {
         auto& devices = const_cast<std::vector<Device>&>(deviceManager.getDevices());
         for (auto& dev : devices) {
@@ -37,25 +54,27 @@ void setup() {
                 dev.setPendingSync(false);
             }
         }
+#ifdef ROOM_SMART_SAMPLE
+        smartRoom.publishStatus(true);
+#endif
     });
 
-    // 5. Đăng ký sự kiện: Khi người dùng BẤM NÚT VẬT LÝ tại phòng
+    // 5. Khi người dùng BẤM NÚT VẬT LÝ Relay tại phòng
     deviceManager.setOnButtonToggledCallback([](Device& dev) {
         Serial.printf("\n[SỰ KIỆN] Nút vật lý nhấn -> '%s' (GPIO %d) = %s\n",
                       dev.getId().c_str(), dev.getRelayPin(), dev.getState() ? "BẬT" : "TẮT");
         deviceManager.saveAllDevices();
         if (mqttService.isConnected()) {
             dev.setPendingSync(false);
-            mqttService.publishState(dev); // Gửi ngay lên App để gạt switch
+            mqttService.publishState(dev);
         } else {
-            dev.setPendingSync(true); // Đánh dấu để gửi lên App ngay khi có mạng lại
+            dev.setPendingSync(true);
         }
     });
 
-    // 6. Đăng ký sự kiện: Khi NHẬN LỆNH TỪ APP ANDROID gửi xuống
+    // 6. Khi NHẬN LỆNH RELAY TỪ APP ANDROID gửi xuống
     mqttService.setCommandCallback([](const IncomingCommand& cmd) {
         if (cmd.action == "provision") {
-            // Popup kiểm tra khởi tạo chân từ App
             Serial.printf("[LỆNH PROVISION] Khởi tạo chân '%s' trên GPIO %d\n", cmd.deviceId.c_str(), cmd.targetGpio);
             String failReason = "";
             Device* dev = deviceManager.provisionDevice(cmd.deviceId, cmd.targetGpio, -1, &failReason);
@@ -76,7 +95,7 @@ void setup() {
                 } else if (failReason == "PIN_OCCUPIED") {
                     msg = "Chân GPIO này đã được sử dụng bởi vật dụng khác!";
                 } else if (failReason == "INVALID_PIN") {
-                    msg = "Chân GPIO không hợp lệ để làm cổng xuất Relay!";
+                    msg = "Chân GPIO không hợp lệ (hoặc đã dùng cho cảm biến phòng mẫu)!";
                 }
                 mqttService.publishAck(cmd.deviceId, cmd.targetGpio, "FAILED", failReason.c_str(), msg);
             }
@@ -86,7 +105,6 @@ void setup() {
             mqttService.clearRetainedState(cmd.deviceId);
             mqttService.publishAck(cmd.deviceId, cmd.targetGpio, "REMOVED", "OK", "Đã xóa thiết bị và giải phóng chân GPIO");
         } else {
-            // Lệnh Bật/Tắt bình thường (switch)
             Device* dev = deviceManager.provisionDevice(cmd.deviceId, cmd.targetGpio);
             if (dev != nullptr) {
                 dev->setState(cmd.targetState);
@@ -104,12 +122,10 @@ void setup() {
 }
 
 void loop() {
-    // 1. Duy trì kết nối mạng WiFi
     networkManager.loop();
-
-    // 2. Duy trì kết nối và nhận/gửi MQTT
     mqttService.loop();
-
-    // 3. Giám sát tất cả các nút nhấn vật lý
     deviceManager.loop();
+#ifdef ROOM_SMART_SAMPLE
+    smartRoom.loop();
+#endif
 }

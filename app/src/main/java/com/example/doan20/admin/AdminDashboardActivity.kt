@@ -17,6 +17,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.doan20.R
 import com.example.doan20.auth.LoginActivity
+import com.example.doan20.chat.ChatHubActivity
 import com.example.doan20.databinding.ActivityAdminDashboardBinding
 import com.example.doan20.model.RoomModel
 import com.example.doan20.model.UserModel
@@ -40,7 +41,8 @@ class AdminDashboardActivity : AppCompatActivity() {
 
     private val realtimeListener: (String, JSONObject) -> Unit = { eventType, _ ->
         when (eventType) {
-            "rooms_changed", "devices_changed", "users_changed" -> loadRoomsOverview()
+            "rooms_changed", "devices_changed", "users_changed", "smart_room_updated" -> loadRoomsOverview()
+            "chat_message", "chat_message_deleted", "chat_unread_changed" -> refreshChatUnreadBadge()
         }
     }
 
@@ -70,21 +72,49 @@ class AdminDashboardActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         loadRoomsOverview()
+        refreshChatUnreadBadge()
     }
 
     private fun setupRecyclerView() {
-        roomAdapter = AdminRoomAdapter(filteredRooms) { room ->
-            val intent = Intent(this, AdminRoomDetailActivity::class.java).apply {
-                putExtra("ROOM_ID", room.id)
-                putExtra("ROOM_NAME", room.roomName)
+        roomAdapter = AdminRoomAdapter(
+            rooms = filteredRooms,
+            onRoomClick = { room ->
+                val intent = Intent(this, AdminRoomDetailActivity::class.java).apply {
+                    putExtra("ROOM_ID", room.id)
+                    putExtra("ROOM_NAME", room.roomName)
+                }
+                startActivity(intent)
+            },
+            onRoomPowerToggle = { room, isChecked ->
+                toggleSingleRoomPower(room, isChecked)
             }
-            startActivity(intent)
-        }
+        )
 
         binding.rvRooms.apply {
             layoutManager = LinearLayoutManager(this@AdminDashboardActivity)
             adapter = roomAdapter
         }
+    }
+
+    private fun toggleSingleRoomPower(room: RoomModel, isOn: Boolean) {
+        ApiClient.setRoomPower(
+            context = this,
+            roomId = room.id,
+            isOn = isOn,
+            onSuccess = { count, mqttCount ->
+                val verb = if (isOn) "Bật" else "Tắt"
+                Toast.makeText(
+                    this,
+                    "$verb điện ${room.roomName}: $count thiết bị (MQTT: $mqttCount)",
+                    Toast.LENGTH_SHORT
+                ).show()
+                loadRoomsOverview()
+            },
+            onError = { err ->
+                Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
+                loadRoomsOverview()
+            }
+        )
     }
 
     private fun setupSearchAndFilters() {
@@ -109,7 +139,12 @@ class AdminDashboardActivity : AppCompatActivity() {
         binding.btnAddRoom.setOnClickListener { showCreateRoomDialog() }
         binding.btnCreateTenant.setOnClickListener { showCreateTenantDialog() }
         binding.btnPendingTenants.setOnClickListener { showPendingTenantsDialog() }
-        binding.btnAdminAiStatus.setOnClickListener { showAiStatusDialog() }
+        binding.btnAdminChat.setOnClickListener {
+            startActivity(Intent(this, ChatHubActivity::class.java))
+        }
+        binding.btnAdminAiStatus.setOnClickListener {
+            startActivity(Intent(this, AdminAiChatActivity::class.java))
+        }
         binding.btnAdminLogout.setOnClickListener { confirmLogout() }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -117,6 +152,21 @@ class AdminDashboardActivity : AppCompatActivity() {
                 confirmLogout()
             }
         })
+    }
+
+    private fun refreshChatUnreadBadge() {
+        ApiClient.getChatUnreadSummary(
+            context = this,
+            onSuccess = { unreadMessages, _, _ ->
+                if (isFinishing || isDestroyed) return@getChatUnreadSummary
+                binding.btnAdminChat.text = if (unreadMessages > 0) {
+                    "Tin nhắn ($unreadMessages)"
+                } else {
+                    "Tin nhắn"
+                }
+            },
+            onError = {}
+        )
     }
 
     private fun loadRoomsOverview() {
@@ -148,6 +198,7 @@ class AdminDashboardActivity : AppCompatActivity() {
         val totalRoomDevices = allRooms.sumOf { it.totalDevices }
         val totalOnDevices = allRooms.sumOf { it.onDevices }
         val totalBrokenDevices = allRooms.sumOf { it.brokenDevices }
+        val roomsPowerOn = allRooms.count { it.hasPowerOn() }
 
         binding.tvTotalRooms.text = totalRooms.toString()
         binding.tvRoomSubtext.text = "$occupiedRooms đang ở · $emptyRooms trống"
@@ -155,7 +206,59 @@ class AdminDashboardActivity : AppCompatActivity() {
         binding.tvDeviceSubtext.text = "$totalOnDevices đang bật · $totalBrokenDevices hỏng"
         binding.btnPendingTenants.text = "Chờ xếp (${unassignedUsers.size})"
 
+        val anyPowerOn = roomsPowerOn > 0
+        binding.tvMasterPowerMeta.text = if (anyPowerOn) {
+            "Đang bật tại $roomsPowerOn/$totalRooms phòng ($totalOnDevices thiết bị)"
+        } else {
+            "Tất cả phòng đang tắt điện"
+        }
+
+        binding.switchMasterPower.setOnCheckedChangeListener(null)
+        binding.switchMasterPower.isEnabled = allRooms.isNotEmpty()
+        binding.switchMasterPower.isChecked = anyPowerOn
+        binding.switchMasterPower.setOnCheckedChangeListener { _, isChecked ->
+            confirmMasterPowerToggle(isChecked)
+        }
+
         applyFilters()
+    }
+
+    private fun confirmMasterPowerToggle(isOn: Boolean) {
+        val actionTitle = if (isOn) "Bật điện toàn khu trọ?" else "Tắt toàn bộ điện khu trọ?"
+        val actionMsg = if (isOn) {
+            "Thao tác này sẽ bật tất cả thiết bị điện chung (đang hoạt động) và đèn thông minh ở tất cả các phòng."
+        } else {
+            "Thao tác này sẽ tắt toàn bộ thiết bị điện chung và đèn thông minh ở tất cả các phòng."
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(actionTitle)
+            .setMessage(actionMsg)
+            .setPositiveButton(if (isOn) "Bật tất cả" else "Tắt tất cả") { _, _ ->
+                ApiClient.setAllRoomsPower(
+                    context = this,
+                    isOn = isOn,
+                    onSuccess = { roomCount, updatedCount, mqttSent ->
+                        val verb = if (isOn) "Đã bật" else "Đã tắt"
+                        Toast.makeText(
+                            this,
+                            "$verb $updatedCount thiết bị tại $roomCount phòng (MQTT: $mqttSent)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        loadRoomsOverview()
+                    },
+                    onError = { err ->
+                        Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
+                        loadRoomsOverview()
+                    }
+                )
+            }
+            .setNegativeButton("Hủy") { _, _ ->
+                loadRoomsOverview()
+            }
+            .setOnCancelListener {
+                loadRoomsOverview()
+            }
+            .show()
     }
 
     private fun applyFilters() {
@@ -335,75 +438,35 @@ class AdminDashboardActivity : AppCompatActivity() {
             return
         }
 
-        val labels = unassignedUsers.map { "${it.fullName} (${it.email})" }.toTypedArray()
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Người thuê chờ xếp phòng (${unassignedUsers.size})")
-            .setItems(labels) { _, which ->
-                val selectedUser = unassignedUsers[which]
-                showPickRoomForUserDialog(selectedUser)
-            }
-            .setNegativeButton("Đóng", null)
-            .show()
+        AdminPickerHelper.showTenantPickerSheet(
+            context = this,
+            title = "Người thuê chờ xếp phòng (${unassignedUsers.size})",
+            subtitle = "Chọn khách thuê để xếp nhanh vào phòng",
+            tenants = unassignedUsers,
+            actionLabel = "Xếp phòng"
+        ) { selectedUser ->
+            showPickRoomForUserDialog(selectedUser)
+        }
     }
 
     private fun showPickRoomForUserDialog(user: UserModel) {
-        val roomLabels = allRooms.map {
-            "${it.roomName} (${it.occupantCount}/${it.capacity} người)"
-        }.toTypedArray()
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Xếp phòng cho ${user.fullName}")
-            .setItems(roomLabels) { _, idx ->
-                val room = allRooms[idx]
-                ApiClient.assignUserToRoom(
-                    context = this,
-                    roomId = room.id,
-                    userId = user.uid,
-                    onSuccess = {
-                        Toast.makeText(this, "Đã xếp ${user.fullName} vào ${room.roomName}", Toast.LENGTH_SHORT).show()
-                        loadRoomsOverview()
-                    },
-                    onError = { err -> Toast.makeText(this, err.message, Toast.LENGTH_LONG).show() }
-                )
-            }
-            .setNegativeButton("Hủy", null)
-            .show()
-    }
-
-    private fun showAiStatusDialog() {
-        ApiClient.getAiStatus(
+        AdminPickerHelper.showRoomPickerSheet(
             context = this,
-            onSuccess = { json ->
-                val providers = json.optJSONArray("providers")
-                val sb = StringBuilder()
-                sb.append("File cấu hình: ").append(json.optString("configFile", ".env.ai")).append("\n")
-                sb.append("Thứ tự fallback: ").append(json.optJSONArray("providerOrder")?.join(", ")?.replace("\"", "")).append("\n\n")
-
-                if (providers != null) {
-                    for (i in 0 until providers.length()) {
-                        val p = providers.optJSONObject(i) ?: continue
-                        val state = when {
-                            !p.optBoolean("enabled", false) -> "Đang tắt"
-                            p.optBoolean("configured", false) -> "Sẵn sàng"
-                            else -> "Thiếu API Key"
-                        }
-                        sb.append("• ${p.optString("id").uppercase()} (${p.optString("name")}): $state\n")
-                        sb.append("  Model: ${p.optString("model")}\n")
-                        sb.append("  URL: ${p.optString("baseUrl")}\n\n")
-                    }
-                }
-                sb.append("Chỉnh sửa trực tiếp trong file .env.ai ở thư mục dự án (không cần build lại APK).")
-
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Trạng thái AI Gateway (.env.ai)")
-                    .setMessage(sb.toString().trim())
-                    .setPositiveButton("Đóng", null)
-                    .show()
-            },
-            onError = { err ->
-                Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
-            }
-        )
+            title = "Xếp phòng cho ${user.fullName}",
+            subtitle = "Chọn phòng còn trống hoặc còn chỗ",
+            rooms = allRooms
+        ) { room ->
+            ApiClient.assignUserToRoom(
+                context = this,
+                roomId = room.id,
+                userId = user.uid,
+                onSuccess = {
+                    Toast.makeText(this, "Đã xếp ${user.fullName} vào ${room.roomName}", Toast.LENGTH_SHORT).show()
+                    loadRoomsOverview()
+                },
+                onError = { err -> Toast.makeText(this, err.message, Toast.LENGTH_LONG).show() }
+            )
+        }
     }
 
     private fun confirmLogout() {

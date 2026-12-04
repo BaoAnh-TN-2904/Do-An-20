@@ -6,8 +6,16 @@ import { signToken } from '../middleware/auth.js';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export function createAuthRouter(db, jwtSecret, wsHub, { requireAuth }) {
+export function createAuthRouter(db, jwtSecret, wsHub, { requireAuth }, mqttSync = null) {
   const router = express.Router();
+
+  const attachSmartStatus = (room) => {
+    if (!room) return null;
+    return {
+      ...room,
+      smartStatus: mqttSync?.getSmartStatus?.(room.esp32Id) || null
+    };
+  };
 
   // POST /api/auth/login
   router.post('/login', (req, res) => {
@@ -31,7 +39,7 @@ export function createAuthRouter(db, jwtSecret, wsHub, { requireAuth }) {
 
     const user = getUserWithRoom(db, row.uid);
     const room = user.roomId
-      ? mapRoomRow(db.prepare('SELECT * FROM rooms WHERE id = ?').get(user.roomId))
+      ? attachSmartStatus(mapRoomRow(db.prepare('SELECT * FROM rooms WHERE id = ?').get(user.roomId)))
       : null;
     const token = signToken(user, jwtSecret);
 
@@ -83,7 +91,7 @@ export function createAuthRouter(db, jwtSecret, wsHub, { requireAuth }) {
   // GET /api/auth/me
   router.get('/me', requireAuth, (req, res) => {
     const room = req.user.roomId
-      ? mapRoomRow(db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.user.roomId))
+      ? attachSmartStatus(mapRoomRow(db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.user.roomId)))
       : null;
     return res.json({ user: req.user, room });
   });
@@ -157,7 +165,7 @@ export function createAuthRouter(db, jwtSecret, wsHub, { requireAuth }) {
     syncRoomOccupancyStatus(db, room.id);
 
     const updatedUser = getUserWithRoom(db, req.user.uid);
-    const updatedRoom = mapRoomRow(db.prepare('SELECT * FROM rooms WHERE id = ?').get(room.id));
+    const updatedRoom = attachSmartStatus(mapRoomRow(db.prepare('SELECT * FROM rooms WHERE id = ?').get(room.id)));
     wsHub?.broadcast({ type: 'rooms_changed' });
     wsHub?.broadcast({ type: 'devices_changed', targetUid: req.user.uid });
 
