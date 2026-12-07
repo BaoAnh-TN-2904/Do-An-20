@@ -4,6 +4,7 @@ import http from 'node:http';
 import { createDatabase } from '../src/db/database.js';
 import { createApp } from '../src/app.js';
 import { analyzeItemImage, chatWithRoomContext } from '../src/services/aiService.js';
+import { runReminderSweep } from '../src/services/reminderScheduler.js';
 
 const SEED = {
   adminEmail: 'admin@doan20.local',
@@ -174,15 +175,7 @@ test('2-Role RBAC, Room Model, GPIO Collision & Privacy Boundaries', async () =>
     });
     assert.equal(adminDeletePersonal.status, 403);
 
-    // 8. Admin turn-off-all room shared devices
-    const turnOffRes = await api(ctx.baseUrl, '/api/rooms/room-101/turn-off-all', {
-      method: 'POST',
-      token: adminToken
-    });
-    assert.equal(turnOffRes.status, 200);
-    assert.equal(turnOffRes.data.turnedOffCount, 1);
-
-    // 9. AI status endpoint (admin-only, masks keys)
+    // 8. AI status endpoint (admin-only, masks keys)
     const aiStatusDenied = await api(ctx.baseUrl, '/api/ai/status', { token: userToken });
     assert.equal(aiStatusDenied.status, 403);
 
@@ -635,19 +628,14 @@ test('Admin AI Chat injects property-wide context and extracts SEND_NOTIFICATION
   }
 });
 
-test('Room Power Toggle, Master Power Switch & Smart Room Command RBAC', async () => {
+test('Smart Room Command RBAC', async () => {
   const db = createDatabase(':memory:', SEED);
-  const publishedSwitches = [];
   const smartCommands = [];
   const smartMap = new Map([
     ['E2F398', { esp32Id: 'E2F398', online: true, mode: 'Manual', brightness: 60 }]
   ]);
 
   const mockMqttSync = {
-    publishSwitch(esp32Id, deviceId, isOn, gpioPin) {
-      publishedSwitches.push({ esp32Id, deviceId, isOn, gpioPin });
-      return true;
-    },
     publishSmartCommand(esp32Id, cmd) {
       smartCommands.push({ esp32Id, cmd });
       const prev = smartMap.get(esp32Id) || { esp32Id, online: true, mode: 'Manual', brightness: 60 };
@@ -659,9 +647,6 @@ test('Room Power Toggle, Master Power Switch & Smart Room Command RBAC', async (
       };
       smartMap.set(esp32Id, next);
       return true;
-    },
-    setSmartPower(esp32Id, isOn) {
-      return this.publishSmartCommand(esp32Id, { power: isOn });
     },
     getSmartStatus(esp32Id) {
       return smartMap.get(esp32Id) || null;
@@ -692,38 +677,6 @@ test('Room Power Toggle, Master Power Switch & Smart Room Command RBAC', async (
       token: adminToken,
       body: { esp32Id: 'E2F398' }
     });
-
-    // Add a broken electronic asset in room-101 & an active one in room-102
-    await api(baseUrl, '/api/devices', {
-      method: 'POST',
-      token: adminToken,
-      body: { roomId: 'room-101', name: 'Quạt hỏng', category: 'Điện tử', gpioPin: 18, status: 'broken' }
-    });
-    await api(baseUrl, '/api/devices', {
-      method: 'POST',
-      token: adminToken,
-      body: { roomId: 'room-102', name: 'Đèn 102', category: 'Điện tử', gpioPin: 19, status: 'active' }
-    });
-
-    // Room-101 power ON: turns on active electronics (Đèn trần) + smart NeoPixel, skips broken
-    const powerOn101 = await api(baseUrl, '/api/rooms/room-101/power', {
-      method: 'POST',
-      token: adminToken,
-      body: { isOn: true }
-    });
-    assert.equal(powerOn101.status, 200);
-    assert.equal(powerOn101.data.updatedCount, 1);
-    assert.equal(smartCommands.at(-1).cmd.power, true);
-
-    // Master switch OFF: turns off both rooms + smart room
-    const masterOff = await api(baseUrl, '/api/rooms/power-all', {
-      method: 'POST',
-      token: adminToken,
-      body: { isOn: false }
-    });
-    assert.equal(masterOff.status, 200);
-    assert.equal(masterOff.data.isOn, false);
-    assert.equal(smartMap.get('E2F398').brightness, 0);
 
     // Smart cmd: Tenant in room-101 allowed, Admin allowed, Tenant in room-102 denied
     const tenantSmartCmd = await api(baseUrl, '/api/rooms/room-101/smart-cmd', {
@@ -924,6 +877,183 @@ test('Chat (1-1 Admin/User, Room Group, Contacts Privacy, Moderation) & Announce
     });
     assert.equal(t2Room102Blocked.status, 403);
     assert.ok(user101Uid);
+  } finally {
+    ctx.server.close();
+    ctx.db.close();
+  }
+});
+
+test('Monthly Rent Checklist RBAC, Admin edits & Due Rent Notifications', async () => {
+  const ctx = await startTestServer();
+  try {
+    const adminLogin = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.adminEmail, password: SEED.adminPassword }
+    });
+    const adminToken = adminLogin.data.token;
+
+    const userLogin = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.userEmail, password: SEED.userPassword }
+    });
+    const userToken = userLogin.data.token;
+
+    // 1. Admin GET /api/rent auto-generates checklist for occupied room-101 (skips empty room-102)
+    const adminList = await api(ctx.baseUrl, '/api/rent', { token: adminToken });
+    assert.equal(adminList.status, 200);
+    assert.equal(adminList.data.items.length, 1);
+    const rentItem = adminList.data.items[0];
+    assert.equal(rentItem.roomId, 'room-101');
+    assert.equal(rentItem.amount, 2800000);
+    assert.equal(rentItem.isPaid, false);
+
+    // 2. Tenant can view own room rent checklist, CANNOT modify or generate or remind
+    const userList = await api(ctx.baseUrl, '/api/rent', { token: userToken });
+    assert.equal(userList.status, 200);
+    assert.equal(userList.data.items.length, 1);
+    assert.equal(userList.data.items[0].id, rentItem.id);
+
+    const userEditAttempt = await api(ctx.baseUrl, `/api/rent/${rentItem.id}`, {
+      method: 'PUT',
+      token: userToken,
+      body: { isPaid: true }
+    });
+    assert.equal(userEditAttempt.status, 403);
+
+    const userGenerateAttempt = await api(ctx.baseUrl, '/api/rent/generate', {
+      method: 'POST',
+      token: userToken,
+      body: { monthKey: '2026-12' }
+    });
+    assert.equal(userGenerateAttempt.status, 403);
+
+    const userRemindAttempt = await api(ctx.baseUrl, `/api/rent/${rentItem.id}/remind`, {
+      method: 'POST',
+      token: userToken
+    });
+    assert.equal(userRemindAttempt.status, 403);
+
+    // 3. Scheduler triggers due rent notification when now reaches dueDate (and deduplicates)
+    const sweep1 = runReminderSweep(ctx.db, null, rentItem.dueDate + 1000);
+    assert.equal(sweep1.rentRemindersSent, 1);
+    const sweep2 = runReminderSweep(ctx.db, null, rentItem.dueDate + 2000);
+    assert.equal(sweep2.rentRemindersSent, 0);
+
+    const userNotifs = await api(ctx.baseUrl, '/api/notifications', { token: userToken });
+    assert.equal(userNotifs.status, 200);
+    assert.ok(userNotifs.data.notifications.some((n) => n.category === 'rent' && n.targetRoomId === 'room-101'));
+
+    // 4. Admin updates amount, note, and marks paid
+    const adminUpdate = await api(ctx.baseUrl, `/api/rent/${rentItem.id}`, {
+      method: 'PUT',
+      token: adminToken,
+      body: { amount: 2950000, isPaid: true, note: 'Đã chuyển khoản' }
+    });
+    assert.equal(adminUpdate.status, 200);
+    assert.equal(adminUpdate.data.item.amount, 2950000);
+    assert.equal(adminUpdate.data.item.isPaid, true);
+    assert.equal(adminUpdate.data.item.note, 'Đã chuyển khoản');
+    assert.ok(adminUpdate.data.item.paidAt > 0);
+  } finally {
+    ctx.server.close();
+    ctx.db.close();
+  }
+});
+
+test('Periodic Device Inspection Checklist (3m electronics / 6m normal) & Room RBAC', async () => {
+  const ctx = await startTestServer();
+  try {
+    const adminLogin = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.adminEmail, password: SEED.adminPassword }
+    });
+    const adminToken = adminLogin.data.token;
+
+    const user101Login = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: SEED.userEmail, password: SEED.userPassword }
+    });
+    const user101Token = user101Login.data.token;
+
+    // Create a second tenant in room-102
+    const createTenant2 = await api(ctx.baseUrl, '/api/users', {
+      method: 'POST',
+      token: adminToken,
+      body: { fullName: 'Khách 102', email: 'tenant102@doan20.local', password: 'password123', roomId: 'room-102' }
+    });
+    assert.equal(createTenant2.status, 201);
+    const t2Login = await api(ctx.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { email: 'tenant102@doan20.local', password: 'password123' }
+    });
+    const tenant2Token = t2Login.data.token;
+
+    // Admin adds a shared asset in room-102 without purchaseDate -> defaults to today
+    const room102Fan = await api(ctx.baseUrl, '/api/devices', {
+      method: 'POST',
+      token: adminToken,
+      body: { roomId: 'room-102', name: 'Quạt trần 102', category: 'Điện tử', gpioPin: 15 }
+    });
+    assert.equal(room102Fan.status, 201);
+    assert.ok(Number(room102Fan.data.device.purchaseDate) > 0);
+    assert.equal(room102Fan.data.device.effectiveCycleMonths, 3);
+
+    // Verify default cycles on room-101 checklist: electronics=3m, furniture/personal=6m
+    const userChecklist = await api(ctx.baseUrl, '/api/devices/inspections/checklist', { token: user101Token });
+    assert.equal(userChecklist.status, 200);
+    const lamp = userChecklist.data.items.find((d) => d.name === 'Đèn trần phòng 101');
+    const bed = userChecklist.data.items.find((d) => d.name === 'Giường gỗ 1m6');
+    const laptop = userChecklist.data.items.find((d) => d.name === 'Laptop làm việc');
+    assert.equal(lamp.effectiveCycleMonths, 3);
+    assert.equal(bed.effectiveCycleMonths, 6);
+    assert.equal(laptop.effectiveCycleMonths, 6);
+
+    // User101 CAN inspect shared asset in their own room (room-101) and own personal item
+    const inspectRoomAsset = await api(ctx.baseUrl, `/api/devices/${lamp.id}/inspect`, {
+      method: 'POST',
+      token: user101Token,
+      body: { resultStatus: 'active', note: 'Đèn sáng ổn định' }
+    });
+    assert.equal(inspectRoomAsset.status, 201);
+    assert.equal(inspectRoomAsset.data.device.lastCheckNote, 'Đèn sáng ổn định');
+    assert.ok(inspectRoomAsset.data.device.nextCheckAt > inspectRoomAsset.data.device.lastCheckedAt);
+
+    // User101 CANNOT inspect room-102's device
+    const crossRoomInspect = await api(ctx.baseUrl, `/api/devices/${room102Fan.data.device.id}/inspect`, {
+      method: 'POST',
+      token: user101Token,
+      body: { resultStatus: 'active', note: 'Lén kiểm tra' }
+    });
+    assert.equal(crossRoomInspect.status, 403);
+
+    // Tenant2 CAN inspect room-102's fan, Admin CAN inspect room assets across all rooms
+    const adminInspect102 = await api(ctx.baseUrl, `/api/devices/${room102Fan.data.device.id}/inspect`, {
+      method: 'POST',
+      token: adminToken,
+      body: { resultStatus: 'broken', note: 'Cần thay tụ quạt' }
+    });
+    assert.equal(adminInspect102.status, 201);
+    assert.equal(adminInspect102.data.device.status, 'broken');
+
+    // Admin CANNOT inspect user101's personal laptop
+    const adminPersonalInspect = await api(ctx.baseUrl, `/api/devices/${laptop.id}/inspect`, {
+      method: 'POST',
+      token: adminToken,
+      body: { resultStatus: 'active' }
+    });
+    assert.equal(adminPersonalInspect.status, 403);
+
+    // Inspection history recorded & scheduler sends maintenance alert when due
+    const historyRes = await api(ctx.baseUrl, `/api/devices/${room102Fan.data.device.id}/inspections`, {
+      token: tenant2Token
+    });
+    assert.equal(historyRes.status, 200);
+    assert.equal(historyRes.data.history.length, 1);
+
+    const sweep = runReminderSweep(ctx.db, null, adminInspect102.data.device.nextCheckAt + 1000);
+    assert.ok(sweep.inspectionRemindersSent >= 1);
+    const t2Notifs = await api(ctx.baseUrl, '/api/notifications', { token: tenant2Token });
+    assert.ok(t2Notifs.data.notifications.some((n) => n.category === 'maintenance' && n.title.includes('Quạt trần 102')));
   } finally {
     ctx.server.close();
     ctx.db.close();

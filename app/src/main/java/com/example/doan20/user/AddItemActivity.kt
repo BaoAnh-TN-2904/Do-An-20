@@ -512,7 +512,8 @@ class AddItemActivity : AppCompatActivity() {
 
         val priceStr = binding.etPrice.text?.toString()?.replace("[^0-9]".toRegex(), "").orEmpty().ifBlank { "0" }
         val purchaseMillis = UiHelper.parseDisplayDateToMillis(binding.etBuyDate.text?.toString())
-        val purchaseDateStr = if (purchaseMillis > 0L) purchaseMillis.toString() else ""
+        val resolvedPurchaseMillis = if (purchaseMillis > 0L) purchaseMillis else System.currentTimeMillis()
+        val purchaseDateStr = resolvedPurchaseMillis.toString()
         val gpioPin = binding.etPinNumber.text?.toString()?.trim()?.toLongOrNull() ?: 0L
         val note = binding.etNotes.text?.toString()?.trim().orEmpty()
 

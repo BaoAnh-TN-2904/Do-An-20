@@ -15,6 +15,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.doan20.R
 import com.example.doan20.auth.LoginActivity
 import com.example.doan20.chat.ChatConversationActivity
+import com.example.doan20.checklist.DeviceInspectionActivity
+import com.example.doan20.checklist.RentChecklistActivity
 import com.example.doan20.databinding.ActivityAdminRoomDetailBinding
 import com.example.doan20.model.DeviceModel
 import com.example.doan20.model.RoomModel
@@ -43,7 +45,7 @@ class AdminRoomDetailActivity : AppCompatActivity() {
 
     private val realtimeListener: (String, JSONObject) -> Unit = { eventType, _ ->
         when (eventType) {
-            "rooms_changed", "devices_changed", "users_changed", "smart_room_updated" -> loadRoomDetail()
+            "rooms_changed", "devices_changed", "users_changed", "smart_room_updated", "rent_changed" -> loadRoomDetail()
         }
     }
 
@@ -193,6 +195,21 @@ class AdminRoomDetailActivity : AppCompatActivity() {
             binding.tvToggleBrokenOnly.text = if (showBrokenOnly) "Xem tất cả" else "Lọc đồ hỏng"
             refreshDeviceList()
         }
+
+        binding.cardRoomRentStatus.setOnClickListener {
+            val intent = Intent(this, RentChecklistActivity::class.java).apply {
+                putExtra("ROOM_ID", roomId)
+            }
+            startActivity(intent)
+        }
+
+        binding.btnRoomInspectionChecklist.setOnClickListener {
+            val intent = Intent(this, DeviceInspectionActivity::class.java).apply {
+                putExtra("ROOM_ID", roomId)
+                putExtra("ROOM_NAME", currentRoom?.roomName.orEmpty())
+            }
+            startActivity(intent)
+        }
     }
 
     private fun loadRoomDetail() {
@@ -207,11 +224,48 @@ class AdminRoomDetailActivity : AppCompatActivity() {
                 bindRoom(detail.room)
                 refreshDeviceList()
                 setupMqttSync(detail.room.esp32Id)
+                loadRoomRentSummary()
             },
             onError = { err ->
                 Toast.makeText(this, err.message, Toast.LENGTH_SHORT).show()
                 if (err.statusCode == 404) finish()
             }
+        )
+    }
+
+    private fun loadRoomRentSummary() {
+        ApiClient.getRentChecklists(
+            context = this,
+            roomId = roomId,
+            onSuccess = { monthKey, _, items, _ ->
+                if (isFinishing || isDestroyed) return@getRentChecklists
+                val rent = items.firstOrNull()
+                if (rent == null) {
+                    binding.tvRoomRentSummary.text = "Chưa tạo kỳ $monthKey (chạm để tạo/quản lý)"
+                    binding.tvRoomRentBadge.text = "Chưa tạo"
+                    binding.tvRoomRentBadge.setBackgroundResource(R.drawable.bg_badge_category)
+                    binding.tvRoomRentBadge.setTextColor(Color.parseColor("#64748B"))
+                } else {
+                    binding.tvRoomRentSummary.text =
+                        "${rent.getMonthDisplay()}: ${rent.getFormattedAmount()} · Hạn ${rent.getDueDateDisplay()}"
+                    binding.tvRoomRentBadge.text = rent.getStatusLabel()
+                    when {
+                        rent.isPaid -> {
+                            binding.tvRoomRentBadge.setBackgroundResource(R.drawable.bg_admin_badge_active)
+                            binding.tvRoomRentBadge.setTextColor(Color.parseColor("#16A34A"))
+                        }
+                        rent.isOverdue -> {
+                            binding.tvRoomRentBadge.setBackgroundResource(R.drawable.bg_admin_badge_broken)
+                            binding.tvRoomRentBadge.setTextColor(Color.parseColor("#DC2626"))
+                        }
+                        else -> {
+                            binding.tvRoomRentBadge.setBackgroundResource(R.drawable.bg_badge_category)
+                            binding.tvRoomRentBadge.setTextColor(Color.parseColor("#2563EB"))
+                        }
+                    }
+                }
+            },
+            onError = {}
         )
     }
 
@@ -235,35 +289,6 @@ class AdminRoomDetailActivity : AppCompatActivity() {
         binding.tvDetailTotalDevices.text = total.toString()
         binding.tvDetailActiveDevices.text = active.toString()
         binding.tvDetailBrokenDevices.text = broken.toString()
-
-        val onCount = roomDevices.count { it.isOn }
-        val smartBrightness = room.smartStatus?.brightness ?: 0
-        val anyOn = onCount > 0 || (room.smartStatus?.online == true && smartBrightness > 0)
-        binding.tvRoomPowerDetailSub.text = if (anyOn) {
-            "Đang bật $onCount thiết bị chung" + if (smartBrightness > 0) " · NeoPixel $smartBrightness%" else ""
-        } else {
-            "Tất cả thiết bị chung đang tắt"
-        }
-
-        binding.switchRoomPowerDetail.setOnCheckedChangeListener(null)
-        binding.switchRoomPowerDetail.isEnabled = total > 0 || room.smartStatus != null
-        binding.switchRoomPowerDetail.isChecked = anyOn
-        binding.switchRoomPowerDetail.setOnCheckedChangeListener { _, isChecked ->
-            ApiClient.setRoomPower(
-                context = this,
-                roomId = room.id,
-                isOn = isChecked,
-                onSuccess = { count, mqttCount ->
-                    val verb = if (isChecked) "Đã bật" else "Đã tắt"
-                    Toast.makeText(this, "$verb $count thiết bị (MQTT: $mqttCount)", Toast.LENGTH_SHORT).show()
-                    loadRoomDetail()
-                },
-                onError = { err ->
-                    Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
-                    loadRoomDetail()
-                }
-            )
-        }
 
         SmartRoomCardHelper.bind(this, binding.smartRoomCard, room) { updatedSmart ->
             if (updatedSmart != null) {

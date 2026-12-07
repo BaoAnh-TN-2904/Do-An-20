@@ -326,7 +326,7 @@
                             android:layout_height="48dp"
                             android:clickable="true"
                             android:focusable="false"
-                            android:hint="dd/mm/yyyy"
+                            android:hint="Mặc định hôm nay"
                             android:inputType="none"
                             android:paddingHorizontal="14dp"
                             android:paddingVertical="0dp"

@@ -16,10 +16,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.example.doan20.R
 import com.example.doan20.databinding.ActivityItemDetailBinding
+import com.example.doan20.model.DeviceInspectionModel
 import com.example.doan20.model.DeviceModel
 import com.example.doan20.network.ApiClient
 import com.example.doan20.network.RealtimeClient
 import com.example.doan20.network.SessionManager
+import com.example.doan20.utils.InspectionDialogHelper
 import com.example.doan20.utils.MqttManager
 import com.example.doan20.utils.UiHelper
 import com.example.doan20.utils.applyDeviceStatusBadge
@@ -147,6 +149,23 @@ class ItemDetailActivity : AppCompatActivity() {
                 }
             )
         }
+
+        binding.btnInspectDevice.setOnClickListener {
+            val device = currentDevice ?: return@setOnClickListener
+            InspectionDialogHelper.showInspectDialog(this, device) { updated ->
+                currentDevice = updated
+                bindDevice(updated)
+                loadInspectionHistory(updated.id)
+            }
+        }
+
+        binding.btnScheduleInspection.setOnClickListener {
+            val device = currentDevice ?: return@setOnClickListener
+            InspectionDialogHelper.showScheduleDialog(this, device) { updated ->
+                currentDevice = updated
+                bindDevice(updated)
+            }
+        }
     }
 
     private fun showReportBrokenDialog(device: DeviceModel) {
@@ -187,6 +206,7 @@ class ItemDetailActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed) return@getDevice
                 currentDevice = device
                 bindDevice(device)
+                loadInspectionHistory(device.id)
             },
             onError = {
                 if (!isFinishing && !isDestroyed) finish()
@@ -222,6 +242,52 @@ class ItemDetailActivity : AppCompatActivity() {
         } else {
             "Báo hỏng tài sản phòng tới Chủ nhà"
         }
+
+        binding.tvDetailInspectionCycle.text = device.getInspectionCycleLabel()
+        binding.tvDetailInspectionDates.text =
+            "Hạn tiếp theo: ${device.getNextCheckDisplay()} · Gần nhất: ${device.getLastCheckedDisplay()}"
+        binding.tvDetailInspectionBadge.text = device.getInspectionStatusLabel()
+        when {
+            device.isInspectionOverdue() -> {
+                binding.tvDetailInspectionBadge.setBackgroundResource(R.drawable.bg_admin_badge_broken)
+                binding.tvDetailInspectionBadge.setTextColor(Color.parseColor("#DC2626"))
+            }
+            device.isInspectionDueSoon() -> {
+                binding.tvDetailInspectionBadge.setBackgroundResource(R.drawable.bg_badge_category)
+                binding.tvDetailInspectionBadge.setTextColor(Color.parseColor("#D97706"))
+            }
+            else -> {
+                binding.tvDetailInspectionBadge.setBackgroundResource(R.drawable.bg_admin_badge_active)
+                binding.tvDetailInspectionBadge.setTextColor(Color.parseColor("#16A34A"))
+            }
+        }
+    }
+
+    private fun loadInspectionHistory(id: String) {
+        ApiClient.getDeviceInspections(
+            context = this,
+            deviceId = id,
+            onSuccess = { _, history ->
+                if (isFinishing || isDestroyed) return@getDeviceInspections
+                renderInspectionHistory(history)
+            },
+            onError = {}
+        )
+    }
+
+    private fun renderInspectionHistory(history: List<DeviceInspectionModel>) {
+        if (history.isEmpty()) {
+            binding.tvDetailInspectionHistory.visibility = View.GONE
+            return
+        }
+        val lines = history.take(5).map { h ->
+            val statusStr = if (h.isBrokenResult()) "Hỏng" else "Tốt"
+            val notePart = if (h.note.isNotBlank()) " - ${h.note}" else ""
+            val byPart = if (h.checkedByName.isNotBlank()) " (${h.checkedByName})" else ""
+            "• ${h.getCheckedAtDisplay()}: $statusStr$byPart$notePart"
+        }
+        binding.tvDetailInspectionHistory.visibility = View.VISIBLE
+        binding.tvDetailInspectionHistory.text = "Lịch sử kiểm tra:\n" + lines.joinToString("\n")
     }
 
     private fun showDeleteConfirmDialog() {

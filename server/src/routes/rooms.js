@@ -46,53 +46,6 @@ function buildRoomSummary(db, roomRow, mqttSync = null) {
   };
 }
 
-function setRoomSharedPower(db, mqttSync, room, isOn) {
-  const nextVal = isOn ? 1 : 0;
-  // When turning ON, skip broken devices; when turning OFF, turn off all room electronics
-  const roomElectronics = isOn
-    ? db.prepare(`
-        SELECT id, gpioPin, isOn
-        FROM devices
-        WHERE roomId = ? AND ownerType = 'room' AND status = 'active'
-          AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
-      `).all(room.id)
-    : db.prepare(`
-        SELECT id, gpioPin, isOn
-        FROM devices
-        WHERE roomId = ? AND ownerType = 'room'
-          AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
-      `).all(room.id);
-
-  if (isOn) {
-    db.prepare(`
-      UPDATE devices
-      SET isOn = 1
-      WHERE roomId = ? AND ownerType = 'room' AND status = 'active'
-        AND LOWER(category) IN ('electronics', 'electronic', 'điện tử')
-    `).run(room.id);
-  } else {
-    db.prepare(`
-      UPDATE devices
-      SET isOn = 0
-      WHERE roomId = ? AND ownerType = 'room'
-    `).run(room.id);
-  }
-
-  let mqttSent = 0;
-  if (room.esp32Id) {
-    for (const dev of roomElectronics) {
-      if (mqttSync?.publishSwitch?.(room.esp32Id, dev.id, Boolean(nextVal), Number(dev.gpioPin || 0))) {
-        mqttSent++;
-      }
-    }
-    if (mqttSync?.setSmartPower?.(room.esp32Id, Boolean(nextVal))) {
-      mqttSent++;
-    }
-  }
-
-  return { updatedCount: roomElectronics.length, mqttSent };
-}
-
 function generateRoomCode(roomName) {
   const digits = String(roomName ?? '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
   const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
@@ -172,30 +125,6 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     `).all().map((u) => mapUserRow({ ...u, roomName: '', esp32Id: '' }));
 
     return res.json({ rooms: summaries, unassignedUsers });
-  });
-
-  // POST /api/rooms/power-all — Master Toggle Switch for all rooms
-  router.post('/power-all', (req, res) => {
-    const isOn = Boolean(req.body?.isOn);
-    const rooms = db.prepare('SELECT * FROM rooms').all();
-    let totalDevices = 0;
-    let totalMqttSent = 0;
-
-    for (const room of rooms) {
-      const { updatedCount, mqttSent } = setRoomSharedPower(db, mqttSync, room, isOn);
-      totalDevices += updatedCount;
-      totalMqttSent += mqttSent;
-    }
-
-    wsHub?.broadcast({ type: 'devices_changed' });
-    wsHub?.broadcast({ type: 'rooms_changed' });
-
-    return res.json({
-      isOn,
-      roomCount: rooms.length,
-      updatedCount: totalDevices,
-      mqttSent: totalMqttSent
-    });
   });
 
   // POST /api/rooms
@@ -390,46 +319,6 @@ export function createRoomsRouter(db, wsHub, mqttSync, { requireAuth, requireAdm
     wsHub?.broadcast({ type: 'devices_changed', targetUid: user.uid });
 
     return res.json({ room: buildRoomSummary(db, updatedRoom, mqttSync) });
-  });
-
-  // POST /api/rooms/:id/power — Room Toggle Switch (ON or OFF all shared electronics + smart NeoPixel)
-  router.post('/:id/power', (req, res) => {
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.params.id);
-    if (!room) {
-      return res.status(404).json({ error: 'Không tìm thấy phòng.' });
-    }
-
-    const isOn = Boolean(req.body?.isOn);
-    const { updatedCount, mqttSent } = setRoomSharedPower(db, mqttSync, room, isOn);
-
-    wsHub?.broadcast({ type: 'devices_changed', roomId: room.id });
-    wsHub?.broadcast({ type: 'rooms_changed', roomId: room.id });
-
-    return res.json({
-      isOn,
-      updatedCount,
-      mqttSent,
-      esp32Id: room.esp32Id || ''
-    });
-  });
-
-  // POST /api/rooms/:id/turn-off-all — legacy alias for power=false
-  router.post('/:id/turn-off-all', (req, res) => {
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(req.params.id);
-    if (!room) {
-      return res.status(404).json({ error: 'Không tìm thấy phòng.' });
-    }
-
-    const { updatedCount, mqttSent } = setRoomSharedPower(db, mqttSync, room, false);
-
-    wsHub?.broadcast({ type: 'devices_changed', roomId: room.id });
-    wsHub?.broadcast({ type: 'rooms_changed', roomId: room.id });
-
-    return res.json({
-      turnedOffCount: updatedCount,
-      mqttSent,
-      esp32Id: room.esp32Id || ''
-    });
   });
 
   return router;

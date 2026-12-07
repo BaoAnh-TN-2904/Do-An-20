@@ -51,16 +51,75 @@ export function mapUserRow(row) {
   };
 }
 
-export function mapDeviceRow(row) {
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const INSPECTION_DUE_SOON_DAYS = 7;
+
+export function isElectronicCategoryValue(category) {
+  const key = String(category ?? '').trim().toLowerCase();
+  return key === 'electronics' || key === 'electronic' || key === 'điện tử';
+}
+
+export function getDefaultInspectionCycleMonths(category) {
+  return isElectronicCategoryValue(category) ? 3 : 6;
+}
+
+export function getEffectiveInspectionCycleMonths(category, customMonths) {
+  const custom = Number(customMonths || 0);
+  return custom > 0 ? custom : getDefaultInspectionCycleMonths(category);
+}
+
+export function addMonthsMillis(baseMillis, months) {
+  const d = new Date(Number(baseMillis) || Date.now());
+  const originalDate = d.getDate();
+  d.setMonth(d.getMonth() + Number(months || 0));
+  if (d.getDate() < originalDate) {
+    d.setDate(0);
+  }
+  return d.getTime();
+}
+
+export function parseFlexibleTimestamp(raw) {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  const str = String(raw ?? '').trim();
+  if (!str) return 0;
+  if (/^\d+$/.test(str)) {
+    const num = Number(str);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }
+  const slashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const [, dd, mm, yyyy] = slashMatch;
+    const d = new Date(Number(yyyy), Number(mm) - 1, Number(dd), 9, 0, 0, 0);
+    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+  }
+  const parsed = Date.parse(str);
+  return Number.isNaN(parsed) || parsed <= 0 ? 0 : parsed;
+}
+
+export function computeInspectionState(nextCheckAt, now = Date.now()) {
+  const next = Number(nextCheckAt || 0);
+  if (next <= 0) return 'ok';
+  if (now > next) return 'overdue';
+  if (next - now <= INSPECTION_DUE_SOON_DAYS * DAY_MS) return 'due_soon';
+  return 'ok';
+}
+
+export function mapDeviceRow(row, now = Date.now()) {
   if (!row) return null;
+  const category = row.category || 'other';
+  const inspectionCycleMonths = Number(row.inspectionCycleMonths || 0);
+  const effectiveCycleMonths = getEffectiveInspectionCycleMonths(category, inspectionCycleMonths);
+  const lastCheckedAt = Number(row.lastCheckedAt || 0);
+  const nextCheckAt = Number(row.nextCheckAt || 0);
   return {
     id: row.id,
     devicedId: row.devicedId || row.id,
     roomId: row.roomId || '',
+    roomName: row.roomName || '',
     userId: row.userId || '',
     ownerType: row.ownerType === 'room' ? 'room' : 'personal',
     name: row.name,
-    category: row.category || 'other',
+    category,
     gpioPin: Number(row.gpioPin || 0),
     imageBase64: row.imageBase64 || '',
     note: row.note || '',
@@ -70,7 +129,14 @@ export function mapDeviceRow(row) {
     isOn: Boolean(row.isOn),
     provisionStatus: row.provisionStatus || 'NONE',
     provisionMessage: row.provisionMessage || '',
-    createdAt: row.createdAt || ''
+    createdAt: row.createdAt || '',
+    inspectionCycleMonths,
+    effectiveCycleMonths,
+    lastCheckedAt,
+    nextCheckAt,
+    lastCheckNote: row.lastCheckNote || '',
+    lastCheckedByName: row.lastCheckedByName || '',
+    inspectionState: computeInspectionState(nextCheckAt, now)
   };
 }
 
@@ -126,7 +192,13 @@ export function createDatabase(dbPath, seedConfig) {
       isOn INTEGER NOT NULL DEFAULT 0,
       provisionStatus TEXT NOT NULL DEFAULT 'NONE',
       provisionMessage TEXT NOT NULL DEFAULT '',
-      createdAt TEXT NOT NULL
+      createdAt TEXT NOT NULL,
+      inspectionCycleMonths INTEGER NOT NULL DEFAULT 0,
+      lastCheckedAt INTEGER NOT NULL DEFAULT 0,
+      nextCheckAt INTEGER NOT NULL DEFAULT 0,
+      lastCheckNote TEXT NOT NULL DEFAULT '',
+      lastCheckedByName TEXT NOT NULL DEFAULT '',
+      inspectionRemindedForAt INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE INDEX IF NOT EXISTS idx_users_roomId ON users(roomId);
@@ -196,10 +268,49 @@ export function createDatabase(dbPath, seedConfig) {
     CREATE INDEX IF NOT EXISTS idx_chat_conv_userB ON chat_conversations(userB);
     CREATE INDEX IF NOT EXISTS idx_chat_conv_roomId ON chat_conversations(roomId);
     CREATE INDEX IF NOT EXISTS idx_chat_messages_conv_created ON chat_messages(conversationId, createdAt);
+
+    CREATE TABLE IF NOT EXISTS rent_checklists (
+      id TEXT PRIMARY KEY,
+      roomId TEXT NOT NULL,
+      monthKey TEXT NOT NULL,
+      amount INTEGER NOT NULL DEFAULT 0,
+      dueDate INTEGER NOT NULL,
+      isPaid INTEGER NOT NULL DEFAULT 0,
+      paidAt INTEGER NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      remindedBeforeAt INTEGER NOT NULL DEFAULT 0,
+      remindedDueAt INTEGER NOT NULL DEFAULT 0,
+      remindedOverdueAt INTEGER NOT NULL DEFAULT 0,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL,
+      UNIQUE (roomId, monthKey)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_rent_month ON rent_checklists(monthKey);
+    CREATE INDEX IF NOT EXISTS idx_rent_room ON rent_checklists(roomId);
+
+    CREATE TABLE IF NOT EXISTS device_inspections (
+      id TEXT PRIMARY KEY,
+      deviceId TEXT NOT NULL,
+      roomId TEXT NOT NULL DEFAULT '',
+      checkedByUid TEXT NOT NULL,
+      checkedByName TEXT NOT NULL DEFAULT '',
+      checkedByRole TEXT NOT NULL DEFAULT 'user',
+      resultStatus TEXT NOT NULL CHECK (resultStatus IN ('active', 'broken')),
+      note TEXT NOT NULL DEFAULT '',
+      checkedAt INTEGER NOT NULL,
+      nextCheckAt INTEGER NOT NULL,
+      FOREIGN KEY (deviceId) REFERENCES devices(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_device_inspections_device ON device_inspections(deviceId, checkedAt);
   `);
 
   ensureNotificationsImageColumn(db);
+  ensureDevicesInspectionColumns(db);
   seedInitialData(db, seedConfig);
+  backfillEmptyPurchaseDates(db);
+  backfillDeviceInspectionSchedules(db);
   return db;
 }
 
@@ -207,6 +318,56 @@ function ensureNotificationsImageColumn(db) {
   const cols = db.prepare('PRAGMA table_info(notifications)').all();
   if (!cols.some((c) => c.name === 'imageBase64')) {
     db.exec("ALTER TABLE notifications ADD COLUMN imageBase64 TEXT NOT NULL DEFAULT ''");
+  }
+}
+
+function ensureDevicesInspectionColumns(db) {
+  const cols = db.prepare('PRAGMA table_info(devices)').all();
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has('inspectionCycleMonths')) {
+    db.exec('ALTER TABLE devices ADD COLUMN inspectionCycleMonths INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!names.has('lastCheckedAt')) {
+    db.exec('ALTER TABLE devices ADD COLUMN lastCheckedAt INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!names.has('nextCheckAt')) {
+    db.exec('ALTER TABLE devices ADD COLUMN nextCheckAt INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!names.has('lastCheckNote')) {
+    db.exec("ALTER TABLE devices ADD COLUMN lastCheckNote TEXT NOT NULL DEFAULT ''");
+  }
+  if (!names.has('lastCheckedByName')) {
+    db.exec("ALTER TABLE devices ADD COLUMN lastCheckedByName TEXT NOT NULL DEFAULT ''");
+  }
+  if (!names.has('inspectionRemindedForAt')) {
+    db.exec('ALTER TABLE devices ADD COLUMN inspectionRemindedForAt INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+function backfillEmptyPurchaseDates(db) {
+  const rows = db.prepare("SELECT id, createdAt FROM devices WHERE TRIM(purchaseDate) = ''").all();
+  if (rows.length === 0) return;
+  const updateStmt = db.prepare('UPDATE devices SET purchaseDate = ? WHERE id = ?');
+  const nowStr = String(Date.now());
+  for (const row of rows) {
+    const fallbackMs = parseFlexibleTimestamp(row.createdAt);
+    updateStmt.run(fallbackMs > 0 ? String(fallbackMs) : nowStr, row.id);
+  }
+}
+
+function backfillDeviceInspectionSchedules(db) {
+  const rows = db.prepare('SELECT id, category, purchaseDate, createdAt, inspectionCycleMonths, lastCheckedAt, nextCheckAt FROM devices WHERE nextCheckAt = 0').all();
+  if (rows.length === 0) return;
+  const updateStmt = db.prepare('UPDATE devices SET nextCheckAt = ? WHERE id = ?');
+  const now = Date.now();
+  for (const row of rows) {
+    const cycleMonths = getEffectiveInspectionCycleMonths(row.category, row.inspectionCycleMonths);
+    const baseMs = Number(row.lastCheckedAt || 0)
+      || parseFlexibleTimestamp(row.purchaseDate)
+      || parseFlexibleTimestamp(row.createdAt)
+      || now;
+    const nextCheckAt = addMonthsMillis(baseMs, cycleMonths);
+    updateStmt.run(nextCheckAt, row.id);
   }
 }
 
@@ -331,23 +492,38 @@ export function getUserWithRoom(db, uid) {
 export function getAuthorizedDevicesForUser(db, user, roomIdFilter = '') {
   if (user.role === 'admin') {
     const rows = roomIdFilter
-      ? db.prepare("SELECT * FROM devices WHERE ownerType = 'room' AND roomId = ? ORDER BY createdAt DESC").all(roomIdFilter)
-      : db.prepare("SELECT * FROM devices WHERE ownerType = 'room' ORDER BY createdAt DESC").all();
-    return rows.map(mapDeviceRow);
+      ? db.prepare(`
+          SELECT d.*, r.roomName AS roomName
+          FROM devices d
+          LEFT JOIN rooms r ON d.roomId = r.id
+          WHERE d.ownerType = 'room' AND d.roomId = ?
+          ORDER BY d.createdAt DESC
+        `).all(roomIdFilter)
+      : db.prepare(`
+          SELECT d.*, r.roomName AS roomName
+          FROM devices d
+          LEFT JOIN rooms r ON d.roomId = r.id
+          WHERE d.ownerType = 'room'
+          ORDER BY d.createdAt DESC
+        `).all();
+    return rows.map((row) => mapDeviceRow(row));
   }
 
   const rows = user.roomId
     ? db.prepare(`
-        SELECT * FROM devices
-        WHERE (roomId = ? AND ownerType = 'room')
-           OR (userId = ? AND ownerType = 'personal')
-        ORDER BY createdAt DESC
+        SELECT d.*, r.roomName AS roomName
+        FROM devices d
+        LEFT JOIN rooms r ON d.roomId = r.id
+        WHERE (d.roomId = ? AND d.ownerType = 'room')
+           OR (d.userId = ? AND d.ownerType = 'personal')
+        ORDER BY d.createdAt DESC
       `).all(user.roomId, user.uid)
     : db.prepare(`
-        SELECT * FROM devices
-        WHERE userId = ? AND ownerType = 'personal'
-        ORDER BY createdAt DESC
+        SELECT d.*, '' AS roomName
+        FROM devices d
+        WHERE d.userId = ? AND d.ownerType = 'personal'
+        ORDER BY d.createdAt DESC
       `).all(user.uid);
 
-  return rows.map(mapDeviceRow);
+  return rows.map((row) => mapDeviceRow(row));
 }

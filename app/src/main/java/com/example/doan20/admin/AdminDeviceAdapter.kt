@@ -31,7 +31,15 @@ class AdminDeviceAdapter(
         val device = deviceList[position]
         with(holder.binding) {
             tvDeviceName.text = device.name.ifBlank { "Thiết bị #${position + 1}" }
-            tvDeviceCategory.text = device.getCategoryDisplayName()
+            tvDeviceCategory.text = "${device.getCategoryDisplayName()} · ${device.getInspectionCycleLabel()}"
+            tvDeviceInspectionDue.text = "${device.getInspectionStatusLabel()} · Hạn: ${device.getNextCheckDisplay()}"
+            tvDeviceInspectionDue.setTextColor(
+                when {
+                    device.isInspectionOverdue() -> Color.parseColor("#DC2626")
+                    device.isInspectionDueSoon() -> Color.parseColor("#D97706")
+                    else -> Color.parseColor("#2563EB")
+                }
+            )
 
             // Tải ảnh từ Base64 (hỗ trợ cả SVG và JPEG/PNG)
             ivDeviceImage.scaleType = if (device.imageBase64.isBlank()) {

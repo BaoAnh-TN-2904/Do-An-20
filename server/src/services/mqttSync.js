@@ -229,12 +229,6 @@ export function createMqttSyncService(db, mqttConfig, wsHub) {
     return true;
   }
 
-  function setSmartPower(esp32Id, isOn) {
-    const normalized = normalizeEsp32Key(esp32Id);
-    if (!normalized || !smartStates.has(normalized)) return false;
-    return publishSmartCommand(normalized, { power: Boolean(isOn) });
-  }
-
   function getSmartStatus(esp32Id) {
     const normalized = normalizeEsp32Key(esp32Id);
     if (!normalized) return null;
@@ -257,7 +251,6 @@ export function createMqttSyncService(db, mqttConfig, wsHub) {
     stop,
     publishSwitch,
     publishSmartCommand,
-    setSmartPower,
     getSmartStatus
   };
 }

@@ -72,6 +72,15 @@
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
                     tools:text="Nội thất" />
+
+                <TextView
+                    android:id="@+id/tvInspectionDue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:textColor="@color/primary_blue"
+                    android:textSize="11sp"
+                    tools:text="KT: 04/03/2027 (3T)" />
             </LinearLayout>
 
             <!-- Right Side: Status Badge & Switch -->

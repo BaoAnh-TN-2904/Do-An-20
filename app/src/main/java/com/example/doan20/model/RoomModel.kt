@@ -82,8 +82,6 @@ data class RoomModel(
 
     fun hasBrokenDevice(): Boolean = brokenDevices > 0
 
-    fun hasPowerOn(): Boolean = onDevices > 0 || (smartStatus?.online == true && smartStatus.brightness > 0)
-
     companion object {
         fun fromJson(obj: JSONObject?): RoomModel {
             if (obj == null) return RoomModel()

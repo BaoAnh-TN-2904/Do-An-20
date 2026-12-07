@@ -6,8 +6,12 @@ import android.os.Looper
 import com.example.doan20.model.ChatContactModel
 import com.example.doan20.model.ChatConversationModel
 import com.example.doan20.model.ChatMessageModel
+import com.example.doan20.model.DeviceInspectionModel
 import com.example.doan20.model.DeviceModel
+import com.example.doan20.model.InspectionSummary
 import com.example.doan20.model.NotificationModel
+import com.example.doan20.model.RentChecklistModel
+import com.example.doan20.model.RentSummary
 import com.example.doan20.model.RoomModel
 import com.example.doan20.model.SmartRoomStatus
 import com.example.doan20.model.UserModel
@@ -19,6 +23,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -452,55 +457,6 @@ object ApiClient {
         val body = JSONObject().apply { put("userId", userId) }
         request(context, "POST", "/api/rooms/$roomId/remove-user", body,
             onSuccess = { json -> onSuccess(RoomModel.fromJson(json.optJSONObject("room"))) },
-            onError = onError
-        )
-    }
-
-    fun turnOffAllRoomDevices(
-        context: Context,
-        roomId: String,
-        onSuccess: (turnedOffCount: Int, mqttSent: Int) -> Unit,
-        onError: (ApiError) -> Unit
-    ) {
-        request(context, "POST", "/api/rooms/$roomId/turn-off-all", JSONObject(),
-            onSuccess = { json ->
-                onSuccess(json.optInt("turnedOffCount", 0), json.optInt("mqttSent", 0))
-            },
-            onError = onError
-        )
-    }
-
-    fun setRoomPower(
-        context: Context,
-        roomId: String,
-        isOn: Boolean,
-        onSuccess: (updatedCount: Int, mqttSent: Int) -> Unit,
-        onError: (ApiError) -> Unit
-    ) {
-        val body = JSONObject().apply { put("isOn", isOn) }
-        request(context, "POST", "/api/rooms/$roomId/power", body,
-            onSuccess = { json ->
-                onSuccess(json.optInt("updatedCount", 0), json.optInt("mqttSent", 0))
-            },
-            onError = onError
-        )
-    }
-
-    fun setAllRoomsPower(
-        context: Context,
-        isOn: Boolean,
-        onSuccess: (roomCount: Int, updatedCount: Int, mqttSent: Int) -> Unit,
-        onError: (ApiError) -> Unit
-    ) {
-        val body = JSONObject().apply { put("isOn", isOn) }
-        request(context, "POST", "/api/rooms/power-all", body,
-            onSuccess = { json ->
-                onSuccess(
-                    json.optInt("roomCount", 0),
-                    json.optInt("updatedCount", 0),
-                    json.optInt("mqttSent", 0)
-                )
-            },
             onError = onError
         )
     }
@@ -1070,6 +1026,197 @@ object ApiClient {
         val encodedId = java.net.URLEncoder.encode(messageId, "UTF-8")
         request(context, "DELETE", "/api/chat/messages/$encodedId", null,
             onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    // ---- Rent Checklist ----
+
+    fun getRentChecklists(
+        context: Context,
+        monthKey: String? = null,
+        roomId: String? = null,
+        onSuccess: (monthKey: String, currentMonthKey: String, items: List<RentChecklistModel>, summary: RentSummary) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val params = mutableListOf<String>()
+        if (!monthKey.isNullOrBlank()) {
+            params.add("month=${java.net.URLEncoder.encode(monthKey, "UTF-8")}")
+        }
+        if (!roomId.isNullOrBlank()) {
+            params.add("roomId=${java.net.URLEncoder.encode(roomId, "UTF-8")}")
+        }
+        val path = if (params.isEmpty()) "/api/rent" else "/api/rent?${params.joinToString("&")}"
+        request(context, "GET", path, null,
+            onSuccess = { json ->
+                val arr = json.optJSONArray("items") ?: JSONArray()
+                val items = mutableListOf<RentChecklistModel>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { items.add(RentChecklistModel.fromJson(it)) }
+                }
+                val summary = RentSummary.fromJson(json.optJSONObject("summary"))
+                onSuccess(
+                    json.optString("monthKey", ""),
+                    json.optString("currentMonthKey", ""),
+                    items,
+                    summary
+                )
+            },
+            onError = onError
+        )
+    }
+
+    fun generateRentChecklists(
+        context: Context,
+        monthKey: String,
+        includeEmpty: Boolean = false,
+        dueDay: Int = 5,
+        onSuccess: (createdCount: Int) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply {
+            put("monthKey", monthKey)
+            put("includeEmpty", includeEmpty)
+            put("dueDay", dueDay)
+        }
+        request(context, "POST", "/api/rent/generate", body,
+            onSuccess = { json -> onSuccess(json.optInt("createdCount", 0)) },
+            onError = onError
+        )
+    }
+
+    fun updateRentChecklist(
+        context: Context,
+        rentId: String,
+        amount: Long? = null,
+        dueDate: Long? = null,
+        isPaid: Boolean? = null,
+        note: String? = null,
+        onSuccess: (RentChecklistModel) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply {
+            if (amount != null) put("amount", amount)
+            if (dueDate != null) put("dueDate", dueDate)
+            if (isPaid != null) put("isPaid", isPaid)
+            if (note != null) put("note", note)
+        }
+        request(context, "PUT", "/api/rent/$rentId", body,
+            onSuccess = { json ->
+                val obj = json.optJSONObject("item") ?: JSONObject()
+                onSuccess(RentChecklistModel.fromJson(obj))
+            },
+            onError = onError
+        )
+    }
+
+    fun sendRentReminder(
+        context: Context,
+        rentId: String,
+        onSuccess: () -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        request(context, "POST", "/api/rent/$rentId/remind", JSONObject(),
+            onSuccess = { onSuccess() },
+            onError = onError
+        )
+    }
+
+    // ---- Device Periodic Inspection ----
+
+    fun getInspectionChecklist(
+        context: Context,
+        roomId: String? = null,
+        state: String? = null,
+        onSuccess: (items: List<DeviceModel>, summary: InspectionSummary) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val params = mutableListOf<String>()
+        if (!roomId.isNullOrBlank()) {
+            params.add("roomId=${java.net.URLEncoder.encode(roomId, "UTF-8")}")
+        }
+        if (!state.isNullOrBlank()) {
+            params.add("state=${java.net.URLEncoder.encode(state, "UTF-8")}")
+        }
+        val path = if (params.isEmpty()) {
+            "/api/devices/inspections/checklist"
+        } else {
+            "/api/devices/inspections/checklist?${params.joinToString("&")}"
+        }
+        request(context, "GET", path, null,
+            onSuccess = { json ->
+                val arr = json.optJSONArray("items") ?: JSONArray()
+                val items = mutableListOf<DeviceModel>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { items.add(DeviceModel.fromJson(it)) }
+                }
+                val summary = InspectionSummary.fromJson(json.optJSONObject("summary"))
+                onSuccess(items, summary)
+            },
+            onError = onError
+        )
+    }
+
+    fun getDeviceInspections(
+        context: Context,
+        deviceId: String,
+        onSuccess: (device: DeviceModel, history: List<DeviceInspectionModel>) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        request(context, "GET", "/api/devices/$deviceId/inspections", null,
+            onSuccess = { json ->
+                val dev = DeviceModel.fromJson(json.optJSONObject("device") ?: JSONObject())
+                val arr = json.optJSONArray("history") ?: JSONArray()
+                val history = mutableListOf<DeviceInspectionModel>()
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { history.add(DeviceInspectionModel.fromJson(it)) }
+                }
+                onSuccess(dev, history)
+            },
+            onError = onError
+        )
+    }
+
+    fun inspectDevice(
+        context: Context,
+        deviceId: String,
+        resultStatus: String,
+        note: String,
+        inspectionCycleMonths: Int? = null,
+        nextCheckAt: Long? = null,
+        onSuccess: (DeviceModel) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply {
+            put("resultStatus", resultStatus)
+            put("note", note)
+            if (inspectionCycleMonths != null) put("inspectionCycleMonths", inspectionCycleMonths)
+            if (nextCheckAt != null && nextCheckAt > 0L) put("nextCheckAt", nextCheckAt)
+        }
+        request(context, "POST", "/api/devices/$deviceId/inspect", body,
+            onSuccess = { json ->
+                onSuccess(DeviceModel.fromJson(json.optJSONObject("device") ?: JSONObject()))
+            },
+            onError = onError
+        )
+    }
+
+    fun updateDeviceInspectionSchedule(
+        context: Context,
+        deviceId: String,
+        inspectionCycleMonths: Int? = null,
+        nextCheckAt: Long? = null,
+        onSuccess: (DeviceModel) -> Unit,
+        onError: (ApiError) -> Unit
+    ) {
+        val body = JSONObject().apply {
+            if (inspectionCycleMonths != null) put("inspectionCycleMonths", inspectionCycleMonths)
+            if (nextCheckAt != null && nextCheckAt > 0L) put("nextCheckAt", nextCheckAt)
+        }
+        request(context, "PATCH", "/api/devices/$deviceId/inspection-schedule", body,
+            onSuccess = { json ->
+                onSuccess(DeviceModel.fromJson(json.optJSONObject("device") ?: JSONObject()))
+            },
             onError = onError
         )
     }

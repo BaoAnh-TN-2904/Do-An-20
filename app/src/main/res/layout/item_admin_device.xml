@@ -59,6 +59,17 @@
             android:textColor="#64748B"
             android:textSize="13sp" />
 
+        <TextView
+            android:id="@+id/tvDeviceInspectionDue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#2563EB"
+            android:textSize="11sp"
+            tools:text="KT: 04/03/2027 (3T)" />
+
         <!-- Status Badge -->
         <LinearLayout
             android:id="@+id/layoutStatusBadge"

@@ -11,8 +11,7 @@ import com.example.doan20.model.RoomModel
 
 class AdminRoomAdapter(
     private var rooms: List<RoomModel>,
-    private val onRoomClick: (RoomModel) -> Unit,
-    private val onRoomPowerToggle: (RoomModel, Boolean) -> Unit
+    private val onRoomClick: (RoomModel) -> Unit
 ) : RecyclerView.Adapter<AdminRoomAdapter.RoomViewHolder>() {
 
     inner class RoomViewHolder(val binding: ItemAdminRoomBinding) :
@@ -71,14 +70,6 @@ class AdminRoomAdapter(
                     tvRoomStatusPill.setBackgroundResource(R.drawable.bg_badge_category)
                     tvRoomStatusPill.setTextColor(Color.parseColor("#64748B"))
                 }
-            }
-
-            val canTogglePower = room.totalDevices > 0 || smart != null
-            switchRoomPower.isEnabled = canTogglePower
-            switchRoomPower.setOnCheckedChangeListener(null)
-            switchRoomPower.isChecked = room.hasPowerOn()
-            switchRoomPower.setOnCheckedChangeListener { _, isChecked ->
-                onRoomPowerToggle(room, isChecked)
             }
 
             root.setOnClickListener { onRoomClick(room) }

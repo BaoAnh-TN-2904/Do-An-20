@@ -18,6 +18,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.doan20.R
 import com.example.doan20.auth.LoginActivity
 import com.example.doan20.chat.ChatHubActivity
+import com.example.doan20.checklist.DeviceInspectionActivity
+import com.example.doan20.checklist.RentChecklistActivity
 import com.example.doan20.databinding.ActivityAdminDashboardBinding
 import com.example.doan20.model.RoomModel
 import com.example.doan20.model.UserModel
@@ -37,7 +39,7 @@ class AdminDashboardActivity : AppCompatActivity() {
     private val allRooms = mutableListOf<RoomModel>()
     private val unassignedUsers = mutableListOf<UserModel>()
     private var filteredRooms = mutableListOf<RoomModel>()
-    private var activeFilter: String = "all" // all | occupied | empty | power_on | broken
+    private var activeFilter: String = "all" // all | occupied | empty | broken
 
     private val realtimeListener: (String, JSONObject) -> Unit = { eventType, _ ->
         when (eventType) {
@@ -84,9 +86,6 @@ class AdminDashboardActivity : AppCompatActivity() {
                     putExtra("ROOM_NAME", room.roomName)
                 }
                 startActivity(intent)
-            },
-            onRoomPowerToggle = { room, isChecked ->
-                toggleSingleRoomPower(room, isChecked)
             }
         )
 
@@ -94,27 +93,6 @@ class AdminDashboardActivity : AppCompatActivity() {
             layoutManager = LinearLayoutManager(this@AdminDashboardActivity)
             adapter = roomAdapter
         }
-    }
-
-    private fun toggleSingleRoomPower(room: RoomModel, isOn: Boolean) {
-        ApiClient.setRoomPower(
-            context = this,
-            roomId = room.id,
-            isOn = isOn,
-            onSuccess = { count, mqttCount ->
-                val verb = if (isOn) "Bật" else "Tắt"
-                Toast.makeText(
-                    this,
-                    "$verb điện ${room.roomName}: $count thiết bị (MQTT: $mqttCount)",
-                    Toast.LENGTH_SHORT
-                ).show()
-                loadRoomsOverview()
-            },
-            onError = { err ->
-                Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
-                loadRoomsOverview()
-            }
-        )
     }
 
     private fun setupSearchAndFilters() {
@@ -127,7 +105,6 @@ class AdminDashboardActivity : AppCompatActivity() {
             activeFilter = when (id) {
                 R.id.chipFilterOccupied -> "occupied"
                 R.id.chipFilterEmpty -> "empty"
-                R.id.chipFilterPowerOn -> "power_on"
                 R.id.chipFilterBroken -> "broken"
                 else -> "all"
             }
@@ -139,6 +116,12 @@ class AdminDashboardActivity : AppCompatActivity() {
         binding.btnAddRoom.setOnClickListener { showCreateRoomDialog() }
         binding.btnCreateTenant.setOnClickListener { showCreateTenantDialog() }
         binding.btnPendingTenants.setOnClickListener { showPendingTenantsDialog() }
+        binding.btnAdminRentChecklist.setOnClickListener {
+            startActivity(Intent(this, RentChecklistActivity::class.java))
+        }
+        binding.btnAdminInspectionChecklist.setOnClickListener {
+            startActivity(Intent(this, DeviceInspectionActivity::class.java))
+        }
         binding.btnAdminChat.setOnClickListener {
             startActivity(Intent(this, ChatHubActivity::class.java))
         }
@@ -198,7 +181,6 @@ class AdminDashboardActivity : AppCompatActivity() {
         val totalRoomDevices = allRooms.sumOf { it.totalDevices }
         val totalOnDevices = allRooms.sumOf { it.onDevices }
         val totalBrokenDevices = allRooms.sumOf { it.brokenDevices }
-        val roomsPowerOn = allRooms.count { it.hasPowerOn() }
 
         binding.tvTotalRooms.text = totalRooms.toString()
         binding.tvRoomSubtext.text = "$occupiedRooms đang ở · $emptyRooms trống"
@@ -206,59 +188,7 @@ class AdminDashboardActivity : AppCompatActivity() {
         binding.tvDeviceSubtext.text = "$totalOnDevices đang bật · $totalBrokenDevices hỏng"
         binding.btnPendingTenants.text = "Chờ xếp (${unassignedUsers.size})"
 
-        val anyPowerOn = roomsPowerOn > 0
-        binding.tvMasterPowerMeta.text = if (anyPowerOn) {
-            "Đang bật tại $roomsPowerOn/$totalRooms phòng ($totalOnDevices thiết bị)"
-        } else {
-            "Tất cả phòng đang tắt điện"
-        }
-
-        binding.switchMasterPower.setOnCheckedChangeListener(null)
-        binding.switchMasterPower.isEnabled = allRooms.isNotEmpty()
-        binding.switchMasterPower.isChecked = anyPowerOn
-        binding.switchMasterPower.setOnCheckedChangeListener { _, isChecked ->
-            confirmMasterPowerToggle(isChecked)
-        }
-
         applyFilters()
-    }
-
-    private fun confirmMasterPowerToggle(isOn: Boolean) {
-        val actionTitle = if (isOn) "Bật điện toàn khu trọ?" else "Tắt toàn bộ điện khu trọ?"
-        val actionMsg = if (isOn) {
-            "Thao tác này sẽ bật tất cả thiết bị điện chung (đang hoạt động) và đèn thông minh ở tất cả các phòng."
-        } else {
-            "Thao tác này sẽ tắt toàn bộ thiết bị điện chung và đèn thông minh ở tất cả các phòng."
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(actionTitle)
-            .setMessage(actionMsg)
-            .setPositiveButton(if (isOn) "Bật tất cả" else "Tắt tất cả") { _, _ ->
-                ApiClient.setAllRoomsPower(
-                    context = this,
-                    isOn = isOn,
-                    onSuccess = { roomCount, updatedCount, mqttSent ->
-                        val verb = if (isOn) "Đã bật" else "Đã tắt"
-                        Toast.makeText(
-                            this,
-                            "$verb $updatedCount thiết bị tại $roomCount phòng (MQTT: $mqttSent)",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        loadRoomsOverview()
-                    },
-                    onError = { err ->
-                        Toast.makeText(this, err.message, Toast.LENGTH_LONG).show()
-                        loadRoomsOverview()
-                    }
-                )
-            }
-            .setNegativeButton("Hủy") { _, _ ->
-                loadRoomsOverview()
-            }
-            .setOnCancelListener {
-                loadRoomsOverview()
-            }
-            .show()
     }
 
     private fun applyFilters() {
@@ -268,7 +198,6 @@ class AdminDashboardActivity : AppCompatActivity() {
             val matchesFilter = when (activeFilter) {
                 "occupied" -> !room.isEmptyRoom()
                 "empty" -> room.isEmptyRoom()
-                "power_on" -> room.hasPowerOn()
                 "broken" -> room.hasBrokenDevice()
                 else -> true
             }

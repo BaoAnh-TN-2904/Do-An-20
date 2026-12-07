@@ -103,18 +103,10 @@
                 tools:visibility="visible" />
         </LinearLayout>
 
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/switchRoomPower"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            app:thumbTint="@color/switch_thumb_selector"
-            app:trackTint="@color/switch_track_selector" />
-
         <ImageView
             android:layout_width="20dp"
             android:layout_height="20dp"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="6dp"
             app:srcCompat="@drawable/ic_admin_chevron_right"
             app:tint="#94A3B8" />
     </LinearLayout>

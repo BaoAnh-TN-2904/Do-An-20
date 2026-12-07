@@ -7,6 +7,7 @@ data class DeviceModel(
     var id: String = "",
     val devicedId: String = "",
     val roomId: String = "",
+    val roomName: String = "",
     val userId: String = "",
     val ownerType: String = "personal", // "room" (Tài sản chung của phòng) | "personal" (Đồ cá nhân)
     val name: String = "",
@@ -20,7 +21,14 @@ data class DeviceModel(
     val createdAt: String = "",
     var isOn: Boolean = false,
     var provisionStatus: String = "NONE", // "NONE", "PENDING", "READY", "FAILED"
-    var provisionMessage: String = ""
+    var provisionMessage: String = "",
+    val inspectionCycleMonths: Int = 0,
+    val effectiveCycleMonths: Int = 6,
+    val lastCheckedAt: Long = 0L,
+    val nextCheckAt: Long = 0L,
+    val lastCheckNote: String = "",
+    val lastCheckedByName: String = "",
+    val inspectionState: String = "ok" // "ok" | "due_soon" | "overdue"
 ) {
     fun isRoomAsset(): Boolean = ownerType.trim().equals("room", ignoreCase = true)
 
@@ -75,6 +83,40 @@ data class DeviceModel(
         return UiHelper.parseDateToDisplay(purchaseDate) ?: "Chưa cập nhật"
     }
 
+    fun getResolvedCycleMonths(): Int {
+        return when {
+            inspectionCycleMonths > 0 -> inspectionCycleMonths
+            effectiveCycleMonths > 0 -> effectiveCycleMonths
+            isElectronic() -> 3
+            else -> 6
+        }
+    }
+
+    fun getInspectionCycleLabel(): String {
+        val months = getResolvedCycleMonths()
+        return if (inspectionCycleMonths > 0) "Chu kỳ $months tháng" else "Định kỳ $months tháng/lần"
+    }
+
+    fun getNextCheckDisplay(): String {
+        return if (nextCheckAt > 0L) UiHelper.parseDateToDisplay(nextCheckAt) ?: "Chưa đặt" else "Chưa đặt"
+    }
+
+    fun getLastCheckedDisplay(): String {
+        return if (lastCheckedAt > 0L) UiHelper.parseDateToDisplay(lastCheckedAt) ?: "Chưa kiểm tra" else "Chưa kiểm tra"
+    }
+
+    fun isInspectionOverdue(): Boolean = inspectionState.equals("overdue", ignoreCase = true)
+
+    fun isInspectionDueSoon(): Boolean = inspectionState.equals("due_soon", ignoreCase = true)
+
+    fun getInspectionStatusLabel(): String {
+        return when {
+            isInspectionOverdue() -> "Quá hạn kiểm tra"
+            isInspectionDueSoon() -> "Sắp đến hạn"
+            else -> "Còn hạn"
+        }
+    }
+
     fun toJson(): JSONObject {
         return JSONObject().apply {
             if (id.isNotBlank()) put("id", id)
@@ -117,6 +159,7 @@ data class DeviceModel(
                 id = id,
                 devicedId = obj.optString("devicedId", id).ifBlank { id },
                 roomId = obj.optString("roomId", ""),
+                roomName = obj.optString("roomName", ""),
                 userId = obj.optString("userId", ""),
                 ownerType = obj.optString("ownerType", "personal").ifBlank { "personal" },
                 name = obj.optString("name", ""),
@@ -130,7 +173,14 @@ data class DeviceModel(
                 createdAt = obj.optString("createdAt", ""),
                 isOn = obj.optBoolean("isOn", false),
                 provisionStatus = obj.optString("provisionStatus", "NONE"),
-                provisionMessage = obj.optString("provisionMessage", "")
+                provisionMessage = obj.optString("provisionMessage", ""),
+                inspectionCycleMonths = obj.optInt("inspectionCycleMonths", 0),
+                effectiveCycleMonths = obj.optInt("effectiveCycleMonths", 0),
+                lastCheckedAt = obj.optLong("lastCheckedAt", 0L),
+                nextCheckAt = obj.optLong("nextCheckAt", 0L),
+                lastCheckNote = obj.optString("lastCheckNote", ""),
+                lastCheckedByName = obj.optString("lastCheckedByName", ""),
+                inspectionState = obj.optString("inspectionState", "ok")
             )
         }
     }

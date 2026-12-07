@@ -15,6 +15,7 @@ import com.example.doan20.auth.LoginActivity
 import com.example.doan20.databinding.ActivityMainBinding
 import com.example.doan20.model.DeviceModel
 import com.example.doan20.model.NotificationModel
+import com.example.doan20.model.RentChecklistModel
 import com.example.doan20.model.RoomModel
 import com.example.doan20.model.UserModel
 import com.example.doan20.network.ApiClient
@@ -31,6 +32,7 @@ class MainActivity : AppCompatActivity() {
     var currentRoom: RoomModel? = null
     val deviceList = mutableListOf<DeviceModel>()
     val notificationList = mutableListOf<NotificationModel>()
+    var currentRentItem: RentChecklistModel? = null
     var unreadNotificationCount: Int = 0
     var unreadChatCount: Int = 0
 
@@ -50,6 +52,9 @@ class MainActivity : AppCompatActivity() {
         when (eventType) {
             "devices_changed", "rooms_changed", "users_changed", "smart_room_updated" -> {
                 refreshUserAndDevices()
+            }
+            "rent_changed" -> {
+                refreshRentStatus()
             }
             "notifications_changed" -> {
                 refreshNotifications()
@@ -223,6 +228,20 @@ class MainActivity : AppCompatActivity() {
 
         refreshNotifications()
         refreshChatUnreadSummary()
+        refreshRentStatus()
+    }
+
+    fun refreshRentStatus() {
+        if (!SessionManager.isLoggedIn(this)) return
+        ApiClient.getRentChecklists(
+            context = this,
+            onSuccess = { _, _, items, _ ->
+                if (isFinishing || isDestroyed) return@getRentChecklists
+                currentRentItem = items.firstOrNull()
+                notifyAllTabsUpdated()
+            },
+            onError = {}
+        )
     }
 
     fun refreshChatUnreadSummary() {

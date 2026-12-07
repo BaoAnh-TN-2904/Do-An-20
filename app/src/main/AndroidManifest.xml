@@ -79,6 +79,14 @@
             android:name=".chat.ChatConversationActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- Checklists (Rent & Periodic Inspection) -->
+        <activity
+            android:name=".checklist.RentChecklistActivity"
+            android:exported="false" />
+        <activity
+            android:name=".checklist.DeviceInspectionActivity"
+            android:exported="false" />
     </application>
 
 </manifest>

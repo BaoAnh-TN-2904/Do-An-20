@@ -1,5 +1,6 @@
 package com.example.doan20.user
 
+import android.graphics.Color
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -34,6 +35,15 @@ class ItemAdapter(
 
         binding.tvItemName.text = device.name
         binding.tvCategory.text = "${device.getCategoryDisplayName()} · ${device.getOwnerTypeDisplay()}"
+        binding.tvInspectionDue.text =
+            "${device.getInspectionStatusLabel()} · ${device.getNextCheckDisplay()} (${device.getResolvedCycleMonths()}T)"
+        binding.tvInspectionDue.setTextColor(
+            when {
+                device.isInspectionOverdue() -> Color.parseColor("#DC2626")
+                device.isInspectionDueSoon() -> Color.parseColor("#D97706")
+                else -> Color.parseColor("#64748B")
+            }
+        )
 
         binding.ivItemImage.scaleType = if (device.imageBase64.isBlank()) {
             ImageView.ScaleType.FIT_CENTER

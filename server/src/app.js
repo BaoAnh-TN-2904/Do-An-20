@@ -7,6 +7,7 @@ import { createDevicesRouter } from './routes/devices.js';
 import { createAiRouter } from './routes/ai.js';
 import { createNotificationsRouter } from './routes/notifications.js';
 import { createChatRouter } from './routes/chat.js';
+import { createRentRouter } from './routes/rent.js';
 
 export function createApp({ db, jwtSecret, wsHub = null, mqttSync = null }) {
   const app = express();
@@ -27,6 +28,7 @@ export function createApp({ db, jwtSecret, wsHub = null, mqttSync = null }) {
   app.use('/api/ai', createAiRouter(db, authMiddleware, mqttSync));
   app.use('/api/notifications', createNotificationsRouter(db, wsHub, authMiddleware));
   app.use('/api/chat', createChatRouter(db, wsHub, authMiddleware));
+  app.use('/api/rent', createRentRouter(db, wsHub, authMiddleware));
 
   app.use((err, _req, res, _next) => {
     console.error('[Server Error]', err);
